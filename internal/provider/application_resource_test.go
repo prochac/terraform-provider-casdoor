@@ -274,6 +274,50 @@ func TestAccApplicationResource_preservesUnmanagedFields(t *testing.T) {
 	)
 }
 
+func TestAccApplicationResource_configuredClientId(t *testing.T) {
+	config := setupTestConfig(t)
+	rName := "tf-test-" + acctest.RandStringFromCharSet(8, acctest.CharSetAlphaNum)
+	clientID := "tf-client-" + acctest.RandStringFromCharSet(8, acctest.CharSetAlphaNum)
+	updatedClientID := clientID + "-updated"
+	resourceName := "casdoor_application.test"
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(config),
+		Steps: []resource.TestStep{
+			{
+				Config: testAccProviderConfig(config) + testAccApplicationResourceConfigWithClientID(rName, config.OrganizationName, clientID),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "client_id", clientID),
+					resource.TestCheckResourceAttrSet(resourceName, "client_secret"),
+				),
+			},
+			{
+				Config: testAccProviderConfig(config) + testAccApplicationResourceConfigWithClientID(rName, config.OrganizationName, updatedClientID),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "client_id", updatedClientID),
+				),
+			},
+			{
+				ResourceName:      resourceName,
+				ImportState:       true,
+				ImportStateId:     "admin/" + rName,
+				ImportStateVerify: true,
+			},
+		},
+	})
+}
+
+func testAccApplicationResourceConfigWithClientID(name, organization, clientID string) string {
+	return fmt.Sprintf(`
+resource "casdoor_application" "test" {
+  name         = %q
+  display_name = "Test App with Client ID"
+  organization = %q
+  client_id    = %q
+}
+`, name, organization, clientID)
+}
+
 func testAccApplicationResourceConfig(name, organization, displayName string) string {
 	return fmt.Sprintf(`
 resource "casdoor_application" "test" {
