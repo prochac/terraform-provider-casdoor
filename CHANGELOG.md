@@ -19,6 +19,9 @@ BUG FIXES:
   API, and `password_type`, `password_salt` and `last_change_password_time`
   are read back after it.
 * `casdoor_user`: an update no longer clears `last_change_password_time`.
+* `casdoor_ldap`: import accepts `owner/id`. A bare `id` now defaults the owner
+  to the provider's `organization_name`; Casdoor 4.x looks LDAP servers up by
+  owner, so importing by `id` alone failed.
 
 DEPRECATIONS:
 

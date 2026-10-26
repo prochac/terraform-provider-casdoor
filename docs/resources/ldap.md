@@ -102,6 +102,7 @@ Import is supported using the following syntax:
 The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/commands/import) can be used, for example:
 
 ```shell
-# Applications can be imported by their name
-terraform import casdoor_ldap.basic ldap-basic
+# LDAP servers can be imported by "owner/id", or by "id" alone when owned by
+# the provider's organization
+terraform import casdoor_ldap.basic admin/ldap-basic
 ```
