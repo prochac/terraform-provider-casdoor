@@ -54,7 +54,7 @@ jobs:
       matrix:
         casdoor:
           - '3.0.0'
-          - '3.153.0'
+          - '4.23.0'
     steps:
       - uses: actions/checkout@v6.0.2
 
