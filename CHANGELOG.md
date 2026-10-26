@@ -1,5 +1,32 @@
 # Changelog
 
+## Unreleased
+
+BUG FIXES:
+
+* `casdoor_user`: the configured `password` was stored unhashed when
+  `password_type` was set, so the user could not sign in with it. The password
+  is now always sent as plaintext for Casdoor to hash with the organization's
+  password type, and `password_type` is read back from the server, so it no
+  longer has to be declared to avoid a perpetual diff.
+* `casdoor_user`: an update no longer resends an unchanged `password`.
+  Casdoor 4.18.0+ rejected it with "The new password must be different from
+  your current password", failing every update of a user with a password. The
+  first apply after an import, which does not know the password, keeps a
+  password the user already has.
+* `casdoor_user`: changing `password` had no effect on Casdoor 3.x, whose
+  update-user API ignores the password. It is now set through the set-password
+  API, and `password_type`, `password_salt` and `last_change_password_time`
+  are read back after it.
+* `casdoor_user`: an update no longer clears `last_change_password_time`.
+
+DEPRECATIONS:
+
+* `casdoor_user`: configuring `password_type` is deprecated. Casdoor sets it to
+  the organization's password type when it hashes `password`. A configured
+  value that differs now fails with an explanation instead of an inconsistent
+  result, and changing it without changing `password` fails at plan time.
+
 ## 0.1.0
 
 BREAKING CHANGES:
