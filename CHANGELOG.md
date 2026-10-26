@@ -48,6 +48,9 @@ ENHANCEMENTS:
   * `casdoor_provider`: `require_message_authenticator`
   * `casdoor_token`: `id_token`, `id_token_hash`, `session_id`
   * `casdoor_user`: `uid_number`, and `oidc` in `social_logins`
+* `casdoor_application`: `client_id` can now be set in configuration. Casdoor
+  still generates one when it is omitted. Changing it updates the application
+  in place. ([#1](https://github.com/prochac/terraform-provider-casdoor/issues/1))
 
 ## 0.1.0
 
