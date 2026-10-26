@@ -11,6 +11,7 @@ import (
 	"github.com/casdoor/casdoor-go-sdk/casdoorsdk"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
@@ -30,6 +31,7 @@ var (
 	_ resource.Resource                = &UserResource{}
 	_ resource.ResourceWithConfigure   = &UserResource{}
 	_ resource.ResourceWithImportState = &UserResource{}
+	_ resource.ResourceWithModifyPlan  = &UserResource{}
 )
 
 // socialLoginFields maps TF map keys to SDK User struct getters/setters.
@@ -376,10 +378,15 @@ func (r *UserResource) Schema(_ context.Context, _ resource.SchemaRequest, resp 
 				Sensitive:   true,
 			},
 			"password_type": schema.StringAttribute{
-				Description: "The password hashing type.",
-				Optional:    true,
-				Computed:    true,
-				Default:     stringdefault.StaticString(""),
+				Description: "The password hashing type. Casdoor sets it when it hashes `password`, using the " +
+					"organization's password type.",
+				Optional: true,
+				Computed: true,
+				DeprecationMessage: "Casdoor sets password_type when it hashes password, using the organization's " +
+					"password type. Remove it from the configuration; it is still read back from Casdoor.",
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.UseStateForUnknown(),
+				},
 			},
 			"display_name": schema.StringAttribute{
 				Description: "The display name of the user.",
@@ -1288,7 +1295,7 @@ func userPlanToSDK(ctx context.Context, plan UserResourceModel, createdTime, upd
 		UpdatedTime:          updatedTime,
 		Type:                 plan.Type.ValueString(),
 		Password:             plan.Password.ValueString(),
-		PasswordType:         plan.PasswordType.ValueString(),
+		PasswordType:         passwordTypeToSDK(plan.Password.ValueString(), plan.PasswordType),
 		DisplayName:          plan.DisplayName.ValueString(),
 		FirstName:            plan.FirstName.ValueString(),
 		LastName:             plan.LastName.ValueString(),
@@ -1422,6 +1429,8 @@ func (r *UserResource) Create(ctx context.Context, req resource.CreateRequest, r
 		plan.RegisterType = types.StringValue(createdUser.RegisterType)
 		plan.Avatar = types.StringValue(createdUser.Avatar)
 		plan.Ranking = types.Int64Value(int64(createdUser.Ranking))
+		checkPasswordType(&resp.Diagnostics, plan.PasswordType, createdUser.PasswordType)
+		plan.PasswordType = types.StringValue(createdUser.PasswordType)
 		// Preserve server-generated sensitive values.
 		if createdUser.PasswordSalt != "***" {
 			plan.PasswordSalt = types.StringValue(createdUser.PasswordSalt)
@@ -1457,6 +1466,9 @@ func (r *UserResource) Create(ctx context.Context, req resource.CreateRequest, r
 		plan.SigninWrongTimes = types.Int64Value(0)
 		plan.BalanceCurrency = types.StringValue("")
 		plan.RegisterType = types.StringValue("")
+		if plan.PasswordType.IsUnknown() {
+			plan.PasswordType = types.StringValue("")
+		}
 	}
 
 	plan.Groups, diags = stringListFromSDK(ctx, user.Groups)
@@ -1782,9 +1794,10 @@ func (r *UserResource) Read(ctx context.Context, req resource.ReadRequest, resp 
 }
 
 func (r *UserResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
-	var plan UserResourceModel
+	var plan, state UserResourceModel
 
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -1917,6 +1930,15 @@ func (r *UserResource) Update(ctx context.Context, req resource.UpdateRequest, r
 		return
 	}
 
+	// update-user leaves the password untouched before Casdoor 4.x and, since
+	// 4.18.0, rejects the current one, so a changed password is set on its own
+	// before the update. Removing password from the configuration keeps it.
+	if !plan.Password.Equal(state.Password) && plan.Password.ValueString() != "" {
+		if !r.setPassword(&resp.Diagnostics, plan.Owner.ValueString(), plan.Name.ValueString(), plan.Password.ValueString()) {
+			return
+		}
+	}
+
 	// Read the existing user to preserve the Casdoor-internal Id field,
 	// which is immutable and must not change during updates.
 	existingUser, err := r.client.GetUser(plan.Owner.ValueString() + "/" + plan.Name.ValueString())
@@ -1928,87 +1950,88 @@ func (r *UserResource) Update(ctx context.Context, req resource.UpdateRequest, r
 		return
 	}
 
-	var internalID string
+	// last_change_password_time is an update-user column, so it is sent as is.
+	var internalID, lastChangePasswordTime string
 	if existingUser != nil {
 		internalID = existingUser.Id
+		lastChangePasswordTime = existingUser.LastChangePasswordTime
 	}
 
 	user := &casdoorsdk.User{
-		Owner:                plan.Owner.ValueString(),
-		Name:                 plan.Name.ValueString(),
-		Id:                   internalID,
-		Type:                 plan.Type.ValueString(),
-		Password:             plan.Password.ValueString(),
-		PasswordType:         plan.PasswordType.ValueString(),
-		DisplayName:          plan.DisplayName.ValueString(),
-		FirstName:            plan.FirstName.ValueString(),
-		LastName:             plan.LastName.ValueString(),
-		Avatar:               plan.Avatar.ValueString(),
-		Email:                plan.Email.ValueString(),
-		EmailVerified:        plan.EmailVerified.ValueBool(),
-		Phone:                plan.Phone.ValueString(),
-		CountryCode:          plan.CountryCode.ValueString(),
-		Region:               plan.Region.ValueString(),
-		Location:             plan.Location.ValueString(),
-		Affiliation:          plan.Affiliation.ValueString(),
-		Title:                plan.Title.ValueString(),
-		Homepage:             plan.Homepage.ValueString(),
-		Bio:                  plan.Bio.ValueString(),
-		Tag:                  plan.Tag.ValueString(),
-		Language:             plan.Language.ValueString(),
-		Gender:               plan.Gender.ValueString(),
-		Birthday:             plan.Birthday.ValueString(),
-		Education:            plan.Education.ValueString(),
-		Score:                int(plan.Score.ValueInt64()),
-		Karma:                int(plan.Karma.ValueInt64()),
-		Ranking:              int(plan.Ranking.ValueInt64()),
-		IsAdmin:              plan.IsAdmin.ValueBool(),
-		IsForbidden:          plan.IsForbidden.ValueBool(),
-		IsDeleted:            plan.IsDeleted.ValueBool(),
-		SignupApplication:    plan.SignupApplication.ValueString(),
-		CreatedTime:          plan.CreatedTime.ValueString(),
-		ExternalId:           plan.ExternalId.ValueString(),
-		AvatarType:           plan.AvatarType.ValueString(),
-		PermanentAvatar:      plan.PermanentAvatar.ValueString(),
-		Address:              address,
-		Addresses:            addresses,
-		IdCardType:           plan.IdCardType.ValueString(),
-		IdCard:               plan.IdCard.ValueString(),
-		RealName:             plan.RealName.ValueString(),
-		IsVerified:           plan.IsVerified.ValueBool(),
-		Balance:              plan.Balance.ValueFloat64(),
-		BalanceCredit:        plan.BalanceCredit.ValueFloat64(),
-		Currency:             plan.Currency.ValueString(),
-		BalanceCurrency:      plan.BalanceCurrency.ValueString(),
-		RegisterType:         plan.RegisterType.ValueString(),
-		RegisterSource:       plan.RegisterSource.ValueString(),
-		AccessToken:          plan.AccessToken.ValueString(),
-		OriginalToken:        plan.OriginalToken.ValueString(),
-		OriginalRefreshToken: plan.OriginalRefreshToken.ValueString(),
-		Invitation:           plan.Invitation.ValueString(),
-		InvitationCode:       plan.InvitationCode.ValueString(),
-		Ldap:                 plan.Ldap.ValueString(),
-		Properties:           properties,
-		NeedUpdatePassword:   plan.NeedUpdatePassword.ValueBool(),
-		PreferredMfaType:     plan.PreferredMfaType.ValueString(),
-		RecoveryCodes:        recoveryCodes,
-		TotpSecret:           plan.TotpSecret.ValueString(),
-		MfaPhoneEnabled:      plan.MfaPhoneEnabled.ValueBool(),
-		MfaEmailEnabled:      plan.MfaEmailEnabled.ValueBool(),
-		MfaRadiusEnabled:     plan.MfaRadiusEnabled.ValueBool(),
-		MfaRadiusUsername:    plan.MfaRadiusUsername.ValueString(),
-		MfaRadiusProvider:    plan.MfaRadiusProvider.ValueString(),
-		MfaPushEnabled:       plan.MfaPushEnabled.ValueBool(),
-		MfaPushReceiver:      plan.MfaPushReceiver.ValueString(),
-		MfaPushProvider:      plan.MfaPushProvider.ValueString(),
-		MfaRememberDeadline:  plan.MfaRememberDeadline.ValueString(),
-		IpWhitelist:          plan.IpWhitelist.ValueString(),
-		ManagedAccounts:      managedAccounts,
-		MfaAccounts:          mfaAccounts,
-		MfaItems:             mfaItems,
-		FaceIds:              faceIds,
-		Cart:                 cart,
-		Groups:               groups,
+		Owner:                  plan.Owner.ValueString(),
+		Name:                   plan.Name.ValueString(),
+		Id:                     internalID,
+		Type:                   plan.Type.ValueString(),
+		DisplayName:            plan.DisplayName.ValueString(),
+		FirstName:              plan.FirstName.ValueString(),
+		LastName:               plan.LastName.ValueString(),
+		Avatar:                 plan.Avatar.ValueString(),
+		Email:                  plan.Email.ValueString(),
+		EmailVerified:          plan.EmailVerified.ValueBool(),
+		Phone:                  plan.Phone.ValueString(),
+		CountryCode:            plan.CountryCode.ValueString(),
+		Region:                 plan.Region.ValueString(),
+		Location:               plan.Location.ValueString(),
+		Affiliation:            plan.Affiliation.ValueString(),
+		Title:                  plan.Title.ValueString(),
+		Homepage:               plan.Homepage.ValueString(),
+		Bio:                    plan.Bio.ValueString(),
+		Tag:                    plan.Tag.ValueString(),
+		Language:               plan.Language.ValueString(),
+		Gender:                 plan.Gender.ValueString(),
+		Birthday:               plan.Birthday.ValueString(),
+		Education:              plan.Education.ValueString(),
+		Score:                  int(plan.Score.ValueInt64()),
+		Karma:                  int(plan.Karma.ValueInt64()),
+		Ranking:                int(plan.Ranking.ValueInt64()),
+		IsAdmin:                plan.IsAdmin.ValueBool(),
+		IsForbidden:            plan.IsForbidden.ValueBool(),
+		IsDeleted:              plan.IsDeleted.ValueBool(),
+		SignupApplication:      plan.SignupApplication.ValueString(),
+		CreatedTime:            plan.CreatedTime.ValueString(),
+		ExternalId:             plan.ExternalId.ValueString(),
+		AvatarType:             plan.AvatarType.ValueString(),
+		PermanentAvatar:        plan.PermanentAvatar.ValueString(),
+		Address:                address,
+		Addresses:              addresses,
+		IdCardType:             plan.IdCardType.ValueString(),
+		IdCard:                 plan.IdCard.ValueString(),
+		RealName:               plan.RealName.ValueString(),
+		IsVerified:             plan.IsVerified.ValueBool(),
+		Balance:                plan.Balance.ValueFloat64(),
+		BalanceCredit:          plan.BalanceCredit.ValueFloat64(),
+		Currency:               plan.Currency.ValueString(),
+		BalanceCurrency:        plan.BalanceCurrency.ValueString(),
+		RegisterType:           plan.RegisterType.ValueString(),
+		RegisterSource:         plan.RegisterSource.ValueString(),
+		AccessToken:            plan.AccessToken.ValueString(),
+		OriginalToken:          plan.OriginalToken.ValueString(),
+		OriginalRefreshToken:   plan.OriginalRefreshToken.ValueString(),
+		Invitation:             plan.Invitation.ValueString(),
+		InvitationCode:         plan.InvitationCode.ValueString(),
+		Ldap:                   plan.Ldap.ValueString(),
+		Properties:             properties,
+		NeedUpdatePassword:     plan.NeedUpdatePassword.ValueBool(),
+		LastChangePasswordTime: lastChangePasswordTime,
+		PreferredMfaType:       plan.PreferredMfaType.ValueString(),
+		RecoveryCodes:          recoveryCodes,
+		TotpSecret:             plan.TotpSecret.ValueString(),
+		MfaPhoneEnabled:        plan.MfaPhoneEnabled.ValueBool(),
+		MfaEmailEnabled:        plan.MfaEmailEnabled.ValueBool(),
+		MfaRadiusEnabled:       plan.MfaRadiusEnabled.ValueBool(),
+		MfaRadiusUsername:      plan.MfaRadiusUsername.ValueString(),
+		MfaRadiusProvider:      plan.MfaRadiusProvider.ValueString(),
+		MfaPushEnabled:         plan.MfaPushEnabled.ValueBool(),
+		MfaPushReceiver:        plan.MfaPushReceiver.ValueString(),
+		MfaPushProvider:        plan.MfaPushProvider.ValueString(),
+		MfaRememberDeadline:    plan.MfaRememberDeadline.ValueString(),
+		IpWhitelist:            plan.IpWhitelist.ValueString(),
+		ManagedAccounts:        managedAccounts,
+		MfaAccounts:            mfaAccounts,
+		MfaItems:               mfaItems,
+		FaceIds:                faceIds,
+		Cart:                   cart,
+		Groups:                 groups,
 	}
 
 	// Set social login fields on the SDK struct.
@@ -2035,6 +2058,15 @@ func (r *UserResource) Update(ctx context.Context, req resource.UpdateRequest, r
 	if updatedUser != nil {
 		plan.Avatar = types.StringValue(updatedUser.Avatar)
 		plan.Ranking = types.Int64Value(int64(updatedUser.Ranking))
+		checkPasswordType(&resp.Diagnostics, plan.PasswordType, updatedUser.PasswordType)
+		plan.PasswordType = types.StringValue(updatedUser.PasswordType)
+		// ModifyPlan leaves these unknown when the password changes.
+		if plan.LastChangePasswordTime.IsUnknown() {
+			plan.LastChangePasswordTime = types.StringValue(updatedUser.LastChangePasswordTime)
+		}
+		if plan.PasswordSalt.IsUnknown() {
+			plan.PasswordSalt = types.StringValue(updatedUser.PasswordSalt)
+		}
 	}
 
 	if len(groups) == 0 {
@@ -2107,4 +2139,86 @@ func (r *UserResource) Delete(ctx context.Context, req resource.DeleteRequest, r
 
 func (r *UserResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
 	importStateOwnerName(ctx, req, resp)
+}
+
+// passwordTypeToSDK returns the password type to send with password. Casdoor
+// stores a password with a non-plain type as an already hashed value, so it is
+// left empty whenever a plaintext password is sent, letting Casdoor hash it
+// with the organization's password type.
+func passwordTypeToSDK(password string, passwordType types.String) string {
+	if password != "" {
+		return ""
+	}
+
+	return passwordType.ValueString()
+}
+
+// ModifyPlan leaves the attributes Casdoor recomputes when it hashes a changed
+// password unknown, and rejects a password_type change without one, since
+// Casdoor only sets the password type when it hashes a password.
+func (r *UserResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	if req.State.Raw.IsNull() || req.Plan.Raw.IsNull() {
+		return
+	}
+
+	var plan, state UserResourceModel
+	var configPasswordType types.String
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("password_type"), &configPasswordType)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	if plan.Password.Equal(state.Password) || plan.Password.IsNull() {
+		if !configPasswordType.IsNull() && !configPasswordType.IsUnknown() && !configPasswordType.Equal(state.PasswordType) {
+			resp.Diagnostics.AddAttributeError(
+				path.Root("password_type"),
+				"Cannot Change Password Type",
+				fmt.Sprintf("Casdoor sets the password type when it hashes the password, so it cannot be changed from %q "+
+					"to %q without a new password. Remove password_type from the configuration.",
+					state.PasswordType.ValueString(), configPasswordType.ValueString()),
+			)
+		}
+
+		return
+	}
+
+	if configPasswordType.IsNull() {
+		plan.PasswordType = types.StringUnknown()
+	}
+	plan.PasswordSalt = types.StringUnknown()
+	plan.LastChangePasswordTime = types.StringUnknown()
+	resp.Diagnostics.Append(resp.Plan.Set(ctx, plan)...)
+}
+
+// setPassword sets the user's password with set-password, which hashes it with
+// the organization's password type on every Casdoor version. Casdoor rejects
+// the current password, so a password the user already has is left as it is:
+// the state does not know it after an import, nor after an update that failed
+// once the password was set.
+func (r *UserResource) setPassword(diags *diag.Diagnostics, owner, name, password string) bool {
+	ok, err := r.client.CheckUserPassword(&casdoorsdk.User{Owner: owner, Name: name, Password: password})
+	if err == nil && ok {
+		return true
+	}
+
+	ok, err = r.client.SetPassword(owner, name, "", password)
+
+	return !sdkError(diags, ok, err, fmt.Sprintf("setting the password of user %q", name))
+}
+
+// checkPasswordType reports a configured password type that differs from the
+// one Casdoor hashed the password with.
+func checkPasswordType(diags *diag.Diagnostics, planned types.String, actual string) {
+	if planned.IsUnknown() || planned.ValueString() == actual {
+		return
+	}
+
+	diags.AddAttributeError(
+		path.Root("password_type"),
+		"Password Type Mismatch",
+		fmt.Sprintf("Casdoor hashed the password as %q, the organization's password type, not as the configured %q. "+
+			"Remove password_type from the configuration.", actual, planned.ValueString()),
+	)
 }
