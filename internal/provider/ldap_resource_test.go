@@ -86,6 +86,15 @@ func TestAccLdapResource_import(t *testing.T) {
 				ImportStateVerifyIgnore:              []string{"password"},
 				ImportStateVerifyIdentifierAttribute: "id",
 			},
+			{
+				Config:                               testAccProviderConfig(config) + testAccLdapResourceConfig(rID, "Test LDAP Server"),
+				ResourceName:                         resourceName,
+				ImportState:                          true,
+				ImportStateId:                        "built-in/" + rID,
+				ImportStateVerify:                    true,
+				ImportStateVerifyIgnore:              []string{"password"},
+				ImportStateVerifyIdentifierAttribute: "id",
+			},
 		},
 	})
 }

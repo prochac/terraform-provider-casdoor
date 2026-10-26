@@ -395,6 +395,24 @@ func (r *LdapResource) Delete(ctx context.Context, req resource.DeleteRequest, r
 	}
 }
 
+// ImportState accepts "owner/id", or a bare "id" owned by the provider's
+// organization. Casdoor 4.x looks LDAP servers up by owner, so the owner must
+// be known before the first Read.
 func (r *LdapResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
+	var defaultOwner string
+	if r.client != nil {
+		defaultOwner = r.client.OrganizationName
+	}
+
+	owner, id, ok := splitImportID(req.ID, defaultOwner)
+	if !ok {
+		resp.Diagnostics.AddError(
+			"Invalid Import ID",
+			fmt.Sprintf("Expected import ID in the format 'owner/id' or 'id', got: %q", req.ID),
+		)
+		return
+	}
+
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("owner"), owner)...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), id)...)
 }
