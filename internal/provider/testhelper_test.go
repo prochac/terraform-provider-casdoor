@@ -67,7 +67,7 @@ KFBQY1dI0zKy3G0C/vPhq4/lX9GvAY+FNnT+p2qLGnwP9E4dH1N1VjpjEmYQ3aIL
 	// Bump it deliberately, and update the compatibility table in
 	// provider.go's MarkdownDescription in the same commit.
 	// Note: image tags carry no "v" prefix, unlike the upstream git tags.
-	casdoorTestImage = "casbin/casdoor-all-in-one:3.153.0"
+	casdoorTestImage = "casbin/casdoor-all-in-one:4.23.0"
 )
 
 // CasdoorTestConfig holds the configuration for connecting to a Casdoor server.

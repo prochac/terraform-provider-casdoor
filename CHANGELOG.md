@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+Supports Casdoor 4.x. The pinned test server moves to 4.23.0, and CI tests
+3.0.0 and 4.23.0.
+
 BUG FIXES:
 
 * `casdoor_user`: the configured `password` was stored unhashed when
@@ -29,6 +32,10 @@ DEPRECATIONS:
   the organization's password type when it hashes `password`. A configured
   value that differs now fails with an explanation instead of an inconsistent
   result, and changing it without changing `password` fails at plan time.
+
+ENHANCEMENTS:
+
+* Updated `casdoor-go-sdk` to v1.59.0.
 
 ## 0.1.0
 

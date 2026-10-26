@@ -58,7 +58,7 @@ func (p *CasdoorProvider) Schema(_ context.Context, _ provider.SchemaRequest, re
 
 | Provider | Casdoor server | Tested against |
 | --- | --- | --- |
-| >= v0.1.0 | >= 3.0.0 | 3.0.0 and 3.153.0 |
+| >= v0.1.0 | >= 3.0.0 (incl. 4.x) | 3.0.0 and 4.23.0 |
 | <= v0.0.13 | pre-3.x schema | — |
 
 Casdoor 3.0.0 changed several object schemas. This provider targets the 3.x
@@ -66,6 +66,10 @@ schema: attributes that earlier releases exposed but that no longer exist
 upstream — such as ` + "`casdoor_adapter.table_name_prefix`" + ` and
 ` + "`casdoor_user.access_key`" + ` — have been removed, so upgrading is a breaking
 change for configurations that set them.
+
+Casdoor 4.x keeps the 3.x object schemas, adding fields to some of them, and
+changes a few API behaviours that the provider handles, such as looking LDAP
+servers up by owner: import them as ` + "`owner/id`" + `.
 
 The acceptance suite runs as a CI matrix against both the lowest and highest
 supported server versions, so the range above is verified at its boundaries.
