@@ -36,6 +36,18 @@ DEPRECATIONS:
 ENHANCEMENTS:
 
 * Updated `casdoor-go-sdk` to v1.59.0.
+* Settings added in Casdoor 4.x are now attributes. Previously every update
+  reset them to their zero values, discarding anything set in the 4.x console:
+  * `casdoor_application`: `logo_dark`, `max_sessions`,
+    `saml_single_logout_url`, `token_group_format`
+  * `casdoor_group`: `gid_number`
+  * `casdoor_ldap`: `enable_password_reset`
+  * `casdoor_organization`: `default_token_fields`, `disable_console`,
+    `enable_exclusive_signin`, `max_sessions`, `password_history_count`
+  * `casdoor_pricing`: `is_invite_only`, `users`
+  * `casdoor_provider`: `require_message_authenticator`
+  * `casdoor_token`: `id_token`, `id_token_hash`, `session_id`
+  * `casdoor_user`: `uid_number`, and `oidc` in `social_logins`
 
 ## 0.1.0
 

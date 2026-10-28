@@ -15,7 +15,9 @@ description: |-
   change for configurations that set them.
   Casdoor 4.x keeps the 3.x object schemas, adding fields to some of them, and
   changes a few API behaviours that the provider handles, such as looking LDAP
-  servers up by owner: import them as owner/id.
+  servers up by owner: import them as owner/id. Settings added in 4.x
+  are attributes marked "(Casdoor 4.x)"; 3.x servers do not store them, so
+  leave them unset there.
   The acceptance suite runs as a CI matrix against both the lowest and highest
   supported server versions, so the range above is verified at its boundaries.
   Versions between them are expected to work but are not individually exercised.
@@ -70,7 +72,9 @@ change for configurations that set them.
 
 Casdoor 4.x keeps the 3.x object schemas, adding fields to some of them, and
 changes a few API behaviours that the provider handles, such as looking LDAP
-servers up by owner: import them as `owner/id`.
+servers up by owner: import them as `owner/id`. Settings added in 4.x
+are attributes marked "(Casdoor 4.x)"; 3.x servers do not store them, so
+leave them unset there.
 
 The acceptance suite runs as a CI matrix against both the lowest and highest
 supported server versions, so the range above is verified at its boundaries.

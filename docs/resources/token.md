@@ -45,9 +45,11 @@ resource "casdoor_token" "example" {
 - `code_expire_in` (Number) Code expiration time in seconds.
 - `code_is_used` (Boolean) Whether the authorization code has been used.
 - `expires_in` (Number) Token expiration time in seconds.
+- `id_token` (String, Sensitive) The OpenID Connect ID token (Casdoor 4.x).
 - `refresh_token` (String, Sensitive) The refresh token.
 - `resource` (String) The resource associated with this token.
 - `scope` (String) The scope of the token.
+- `session_id` (String) The ID of the Casdoor login session that issued the token (Casdoor 4.x).
 - `token_type` (String) The type of the token (e.g., 'Bearer').
 
 ### Read-Only
@@ -55,6 +57,7 @@ resource "casdoor_token" "example" {
 - `access_token_hash` (String) The hash of the access token.
 - `created_time` (String) The time when the token was created.
 - `id` (String) The ID of the token in the format 'owner/name'.
+- `id_token_hash` (String) The hash of the ID token (Casdoor 4.x).
 - `refresh_token_hash` (String) The hash of the refresh token.
 
 ## Import

@@ -29,6 +29,8 @@ func TestAccPricingResource_basic(t *testing.T) {
 					resource.TestCheckResourceAttr(resourceName, "is_enabled", "true"),
 					resource.TestCheckResourceAttr(resourceName, "trial_duration", "0"),
 					resource.TestCheckResourceAttr(resourceName, "application", ""),
+					resource.TestCheckResourceAttr(resourceName, "is_invite_only", "false"),
+					resource.TestCheckResourceAttr(resourceName, "users.#", "0"),
 				),
 			},
 			// Update and Read testing

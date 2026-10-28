@@ -410,7 +410,10 @@ resource "casdoor_organization" "secure" {
 - `default_application` (String) The default application name for this organization.
 - `default_avatar` (String) The default avatar URL for users.
 - `default_password` (String, Sensitive) The default password for new users.
+- `default_token_fields` (List of String) Token fields (the JWT-Custom claim set) given to new applications of the organization that do not set their own (Casdoor 4.x).
+- `disable_console` (Boolean) Whether to block the Casdoor web console for the organization's non-admin users (Casdoor 4.x). Enforced by the web UI only; the API is not affected.
 - `disable_signin` (Boolean) Whether sign-in is disabled for the organization.
+- `enable_exclusive_signin` (Boolean) Whether to limit the number of concurrent sign-in sessions of the organization's users to `max_sessions` (Casdoor 4.x).
 - `enable_soft_deletion` (Boolean) Whether soft deletion is enabled.
 - `enable_tour` (Boolean) Whether the tour guide is enabled.
 - `favicon` (String) The favicon URL of the organization.
@@ -424,12 +427,14 @@ resource "casdoor_organization" "secure" {
 - `logo_dark` (String) The dark mode logo URL of the organization.
 - `master_password` (String, Sensitive) The master password for the organization.
 - `master_verification_code` (String, Sensitive) The master verification code.
+- `max_sessions` (Number) Maximum concurrent sessions per user when `enable_exclusive_signin` is set (Casdoor 4.x); 0 or 1 allows a single session, older sessions are signed out.
 - `mfa_items` (Attributes List) List of MFA configurations. (see [below for nested schema](#nestedatt--mfa_items))
 - `mfa_remember_in_hours` (Number) Number of hours to remember MFA authentication.
 - `nav_items` (List of String) List of navigation items.
 - `org_balance` (Number) The organization balance.
 - `owner` (String) The owner of the organization. Defaults to 'admin'.
 - `password_expire_days` (Number) Number of days before password expires. 0 means no expiration.
+- `password_history_count` (Number) Number of recent passwords, the current one included, that a user cannot reuse when changing the password (Casdoor 4.x); capped at 24, and 0 or 1 only rejects the current password.
 - `password_obfuscator_key` (String, Sensitive) The password obfuscator key.
 - `password_obfuscator_type` (String) The password obfuscator type.
 - `password_options` (List of String) Password complexity options.

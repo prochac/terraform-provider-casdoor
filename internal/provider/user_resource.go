@@ -117,6 +117,7 @@ var socialLoginFields = []struct {
 	{"zoom", func(u *casdoorsdk.User) string { return u.Zoom }, func(u *casdoorsdk.User, v string) { u.Zoom = v }},
 	{"metamask", func(u *casdoorsdk.User) string { return u.MetaMask }, func(u *casdoorsdk.User, v string) { u.MetaMask = v }},
 	{"web3onboard", func(u *casdoorsdk.User) string { return u.Web3Onboard }, func(u *casdoorsdk.User, v string) { u.Web3Onboard = v }},
+	{"oidc", func(u *casdoorsdk.User) string { return u.Oidc }, func(u *casdoorsdk.User, v string) { u.Oidc = v }},
 	{"custom", func(u *casdoorsdk.User) string { return u.Custom }, func(u *casdoorsdk.User, v string) { u.Custom = v }},
 	{"custom2", func(u *casdoorsdk.User) string { return u.Custom2 }, func(u *casdoorsdk.User, v string) { u.Custom2 = v }},
 	{"custom3", func(u *casdoorsdk.User) string { return u.Custom3 }, func(u *casdoorsdk.User, v string) { u.Custom3 = v }},
@@ -270,6 +271,7 @@ type UserResourceModel struct {
 	Score                  types.Int64   `tfsdk:"score"`
 	Karma                  types.Int64   `tfsdk:"karma"`
 	Ranking                types.Int64   `tfsdk:"ranking"`
+	UidNumber              types.Int64   `tfsdk:"uid_number"`
 	IsAdmin                types.Bool    `tfsdk:"is_admin"`
 	IsForbidden            types.Bool    `tfsdk:"is_forbidden"`
 	IsDeleted              types.Bool    `tfsdk:"is_deleted"`
@@ -521,6 +523,16 @@ func (r *UserResource) Schema(_ context.Context, _ resource.SchemaRequest, resp 
 				Description: "The user's ranking.",
 				Optional:    true,
 				Computed:    true,
+			},
+			"uid_number": schema.Int64Attribute{
+				// No Default: Casdoor 4.x's LDAP sync assigns it, so an
+				// unconfigured value must come from the server.
+				Description: "The POSIX uid the built-in LDAP server publishes for the user (Casdoor 4.x); 0 when unassigned.",
+				Optional:    true,
+				Computed:    true,
+				PlanModifiers: []planmodifier.Int64{
+					int64planmodifier.UseStateForUnknown(),
+				},
 			},
 			"is_admin": schema.BoolAttribute{
 				Description: "Whether the user is an administrator.",
@@ -1318,6 +1330,7 @@ func userPlanToSDK(ctx context.Context, plan UserResourceModel, createdTime, upd
 		Score:                int(plan.Score.ValueInt64()),
 		Karma:                int(plan.Karma.ValueInt64()),
 		Ranking:              int(plan.Ranking.ValueInt64()),
+		UidNumber:            int(plan.UidNumber.ValueInt64()),
 		IsAdmin:              plan.IsAdmin.ValueBool(),
 		IsForbidden:          plan.IsForbidden.ValueBool(),
 		IsDeleted:            plan.IsDeleted.ValueBool(),
@@ -1429,6 +1442,7 @@ func (r *UserResource) Create(ctx context.Context, req resource.CreateRequest, r
 		plan.RegisterType = types.StringValue(createdUser.RegisterType)
 		plan.Avatar = types.StringValue(createdUser.Avatar)
 		plan.Ranking = types.Int64Value(int64(createdUser.Ranking))
+		plan.UidNumber = types.Int64Value(int64(createdUser.UidNumber))
 		checkPasswordType(&resp.Diagnostics, plan.PasswordType, createdUser.PasswordType)
 		plan.PasswordType = types.StringValue(createdUser.PasswordType)
 		// Preserve server-generated sensitive values.
@@ -1468,6 +1482,9 @@ func (r *UserResource) Create(ctx context.Context, req resource.CreateRequest, r
 		plan.RegisterType = types.StringValue("")
 		if plan.PasswordType.IsUnknown() {
 			plan.PasswordType = types.StringValue("")
+		}
+		if plan.UidNumber.IsUnknown() {
+			plan.UidNumber = types.Int64Value(0)
 		}
 	}
 
@@ -1552,6 +1569,7 @@ func (r *UserResource) Read(ctx context.Context, req resource.ReadRequest, resp 
 	state.Score = types.Int64Value(int64(user.Score))
 	state.Karma = types.Int64Value(int64(user.Karma))
 	state.Ranking = types.Int64Value(int64(user.Ranking))
+	state.UidNumber = types.Int64Value(int64(user.UidNumber))
 	state.IsAdmin = types.BoolValue(user.IsAdmin)
 	state.IsForbidden = types.BoolValue(user.IsForbidden)
 	state.IsDeleted = types.BoolValue(user.IsDeleted)
@@ -1984,6 +2002,7 @@ func (r *UserResource) Update(ctx context.Context, req resource.UpdateRequest, r
 		Score:                  int(plan.Score.ValueInt64()),
 		Karma:                  int(plan.Karma.ValueInt64()),
 		Ranking:                int(plan.Ranking.ValueInt64()),
+		UidNumber:              int(plan.UidNumber.ValueInt64()),
 		IsAdmin:                plan.IsAdmin.ValueBool(),
 		IsForbidden:            plan.IsForbidden.ValueBool(),
 		IsDeleted:              plan.IsDeleted.ValueBool(),
@@ -2058,6 +2077,7 @@ func (r *UserResource) Update(ctx context.Context, req resource.UpdateRequest, r
 	if updatedUser != nil {
 		plan.Avatar = types.StringValue(updatedUser.Avatar)
 		plan.Ranking = types.Int64Value(int64(updatedUser.Ranking))
+		plan.UidNumber = types.Int64Value(int64(updatedUser.UidNumber))
 		checkPasswordType(&resp.Diagnostics, plan.PasswordType, updatedUser.PasswordType)
 		plan.PasswordType = types.StringValue(updatedUser.PasswordType)
 		// ModifyPlan leaves these unknown when the password changes.

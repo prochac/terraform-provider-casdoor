@@ -27,6 +27,7 @@ func TestAccGroupResource_basic(t *testing.T) {
 					resource.TestCheckResourceAttr(resourceName, "owner", "built-in"),
 					resource.TestCheckResourceAttr(resourceName, "is_top_group", "false"),
 					resource.TestCheckResourceAttr(resourceName, "is_enabled", "true"),
+					resource.TestCheckResourceAttr(resourceName, "gid_number", "0"),
 				),
 			},
 			// Update and Read testing

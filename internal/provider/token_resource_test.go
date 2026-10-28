@@ -30,6 +30,9 @@ func TestAccTokenResource_basic(t *testing.T) {
 					resource.TestCheckResourceAttr(resourceName, "scope", "read"),
 					resource.TestCheckResourceAttr(resourceName, "token_type", "Bearer"),
 					resource.TestCheckResourceAttr(resourceName, "expires_in", "7200"),
+					resource.TestCheckResourceAttr(resourceName, "id_token", ""),
+					resource.TestCheckResourceAttr(resourceName, "id_token_hash", ""),
+					resource.TestCheckResourceAttr(resourceName, "session_id", ""),
 				),
 			},
 			// Update and Read testing

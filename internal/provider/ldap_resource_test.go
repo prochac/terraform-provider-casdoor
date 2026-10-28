@@ -28,6 +28,7 @@ func TestAccLdapResource_basic(t *testing.T) {
 					resource.TestCheckResourceAttr(resourceName, "host", "ldap.example.com"),
 					resource.TestCheckResourceAttr(resourceName, "port", "389"),
 					resource.TestCheckResourceAttr(resourceName, "enable_ssl", "false"),
+					resource.TestCheckResourceAttr(resourceName, "enable_password_reset", "false"),
 				),
 			},
 			// Update and Read testing

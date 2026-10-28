@@ -13,6 +13,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
@@ -48,6 +49,7 @@ type GroupResourceModel struct {
 	IsTopGroup   types.Bool   `tfsdk:"is_top_group"`
 	Users        types.List   `tfsdk:"users"`
 	IsEnabled    types.Bool   `tfsdk:"is_enabled"`
+	GidNumber    types.Int64  `tfsdk:"gid_number"`
 }
 
 func NewGroupResource() resource.Resource {
@@ -173,6 +175,14 @@ func (r *GroupResource) Schema(_ context.Context, _ resource.SchemaRequest, resp
 				Computed:    true,
 				Default:     booldefault.StaticBool(true),
 			},
+			"gid_number": schema.Int64Attribute{
+				Description: "The POSIX gid number of the group, published by Casdoor's built-in LDAP server (Casdoor 4.x); 0 means unassigned. LDAP sync assigns it to synced groups, so when it is not configured the server's value is kept.",
+				Optional:    true,
+				Computed:    true,
+				PlanModifiers: []planmodifier.Int64{
+					int64planmodifier.UseStateForUnknown(),
+				},
+			},
 		},
 	}
 }
@@ -219,6 +229,7 @@ func groupPlanToSDK(ctx context.Context, plan GroupResourceModel, createdTime, u
 		IsTopGroup:   plan.IsTopGroup.ValueBool(),
 		Users:        users,
 		IsEnabled:    plan.IsEnabled.ValueBool(),
+		GidNumber:    int(plan.GidNumber.ValueInt64()),
 	}, diags
 }
 
@@ -270,6 +281,9 @@ func (r *GroupResource) Create(ctx context.Context, req resource.CreateRequest, 
 	plan.Title = types.StringValue(createdGroup.Title)
 	plan.Key = types.StringValue(createdGroup.Key)
 	plan.HaveChildren = types.BoolValue(createdGroup.HaveChildren)
+	if plan.GidNumber.IsUnknown() {
+		plan.GidNumber = types.Int64Value(int64(createdGroup.GidNumber))
+	}
 	usersList, diags := types.ListValueFrom(ctx, types.StringType, createdGroup.Users)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
@@ -319,6 +333,7 @@ func (r *GroupResource) Read(ctx context.Context, req resource.ReadRequest, resp
 	state.HaveChildren = types.BoolValue(group.HaveChildren)
 	state.IsTopGroup = types.BoolValue(group.IsTopGroup)
 	state.IsEnabled = types.BoolValue(group.IsEnabled)
+	state.GidNumber = types.Int64Value(int64(group.GidNumber))
 
 	usersList, diags := types.ListValueFrom(ctx, types.StringType, group.Users)
 	resp.Diagnostics.Append(diags...)
@@ -357,6 +372,7 @@ func (r *GroupResource) Update(ctx context.Context, req resource.UpdateRequest, 
 		IsTopGroup:   plan.IsTopGroup.ValueBool(),
 		Users:        users,
 		IsEnabled:    plan.IsEnabled.ValueBool(),
+		GidNumber:    int(plan.GidNumber.ValueInt64()),
 	}
 
 	ok, err := r.client.UpdateGroup(group)
@@ -385,6 +401,9 @@ func (r *GroupResource) Update(ctx context.Context, req resource.UpdateRequest, 
 	plan.Title = types.StringValue(updatedGroup.Title)
 	plan.Key = types.StringValue(updatedGroup.Key)
 	plan.HaveChildren = types.BoolValue(updatedGroup.HaveChildren)
+	if plan.GidNumber.IsUnknown() {
+		plan.GidNumber = types.Int64Value(int64(updatedGroup.GidNumber))
+	}
 	usersList, diags := types.ListValueFrom(ctx, types.StringType, updatedGroup.Users)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {

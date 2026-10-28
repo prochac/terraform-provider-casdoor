@@ -77,6 +77,8 @@ type IdpResourceModel struct {
 	EnableProxy            types.Bool   `tfsdk:"enable_proxy"`
 	EnablePkce             types.Bool   `tfsdk:"enable_pkce"`
 	SslMode                types.String `tfsdk:"ssl_mode"`
+
+	RequireMessageAuthenticator types.Bool `tfsdk:"require_message_authenticator"`
 }
 
 func NewIdpResource() resource.Resource {
@@ -365,6 +367,12 @@ func (r *IdpResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *
 				Computed:    true,
 				Default:     stringdefault.StaticString(""),
 			},
+			"require_message_authenticator": schema.BoolAttribute{
+				Description: "Whether to verify the Message-Authenticator attribute of RADIUS responses, for RADIUS MFA providers (Casdoor 4.x).",
+				Optional:    true,
+				Computed:    true,
+				Default:     booldefault.StaticBool(false),
+			},
 		},
 	}
 }
@@ -452,6 +460,8 @@ func idpPlanToSDK(ctx context.Context, plan IdpResourceModel, createdTime string
 		EnableProxy:            plan.EnableProxy.ValueBool(),
 		EnablePkce:             plan.EnablePkce.ValueBool(),
 		SslMode:                plan.SslMode.ValueString(),
+
+		RequireMessageAuthenticator: plan.RequireMessageAuthenticator.ValueBool(),
 	}, diags
 }
 
@@ -568,6 +578,7 @@ func (r *IdpResource) Read(ctx context.Context, req resource.ReadRequest, resp *
 	state.EnableProxy = types.BoolValue(provider.EnableProxy)
 	state.EnablePkce = types.BoolValue(provider.EnablePkce)
 	state.SslMode = types.StringValue(provider.SslMode)
+	state.RequireMessageAuthenticator = types.BoolValue(provider.RequireMessageAuthenticator)
 
 	if len(provider.HttpHeaders) > 0 {
 		httpHeaders, diags := types.MapValueFrom(ctx, types.StringType, provider.HttpHeaders)
@@ -662,6 +673,8 @@ func (r *IdpResource) Update(ctx context.Context, req resource.UpdateRequest, re
 		EnableProxy:            plan.EnableProxy.ValueBool(),
 		EnablePkce:             plan.EnablePkce.ValueBool(),
 		SslMode:                plan.SslMode.ValueString(),
+
+		RequireMessageAuthenticator: plan.RequireMessageAuthenticator.ValueBool(),
 	}
 
 	ok, err := r.client.UpdateProvider(provider)

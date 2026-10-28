@@ -84,6 +84,7 @@ resource "casdoor_ldap" "full" {
 - `auto_sync` (Number) Auto-sync interval in minutes. 0 means no auto-sync.
 - `custom_attributes` (Map of String) Custom attribute mappings from LDAP to Casdoor user fields.
 - `default_group` (String) The default group to assign to synchronized users.
+- `enable_password_reset` (Boolean) Whether users synced from this LDAP server may reset a forgotten password through Casdoor (Casdoor 4.x). The bind account needs write access to the directory for this to work.
 - `enable_ssl` (Boolean) Whether to use SSL/TLS for the LDAP connection.
 - `filter` (String) The LDAP filter for searching users (e.g., '(objectClass=posixAccount)').
 - `filter_fields` (List of String) List of LDAP attributes to use as filter fields.

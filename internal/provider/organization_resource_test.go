@@ -121,6 +121,11 @@ func TestAccOrganizationResource_basic(t *testing.T) {
 					resource.TestCheckResourceAttr(resourceName, "display_name", "Test Organization"),
 					resource.TestCheckResourceAttr(resourceName, "owner", "admin"),
 					resource.TestCheckResourceAttr(resourceName, "password_type", "bcrypt"),
+					resource.TestCheckResourceAttr(resourceName, "password_history_count", "0"),
+					resource.TestCheckResourceAttr(resourceName, "default_token_fields.#", "0"),
+					resource.TestCheckResourceAttr(resourceName, "enable_exclusive_signin", "false"),
+					resource.TestCheckResourceAttr(resourceName, "max_sessions", "0"),
+					resource.TestCheckResourceAttr(resourceName, "disable_console", "false"),
 				),
 			},
 			// Update and Read testing
