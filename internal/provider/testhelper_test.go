@@ -137,6 +137,9 @@ func setupLocalContainer(ctx context.Context, t *testing.T) *TestEnv {
 	req := testcontainers.ContainerRequest{
 		Image:        image,
 		ExposedPorts: []string{"8000/tcp"},
+		// Since 4.19.0 built-in/admin starts without a password unless
+		// initAdminPassword is set; older servers ignore it and keep "123".
+		Env: map[string]string{"initAdminPassword": defaultAdminPassword},
 		WaitingFor: wait.ForAll(
 			wait.ForHTTP("/api/health").WithPort("8000/tcp").WithStatusCodeMatcher(func(status int) bool {
 				return status == 200

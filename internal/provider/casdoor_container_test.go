@@ -29,8 +29,9 @@ func TestCasdoorContainerConnectivity(t *testing.T) {
 
 	// Start the Casdoor all-in-one container.
 	req := testcontainers.ContainerRequest{
-		Image:        "casbin/casdoor-all-in-one:latest",
+		Image:        casdoorImage(),
 		ExposedPorts: []string{"8000/tcp"},
+		Env:          map[string]string{"initAdminPassword": defaultAdminPassword},
 		WaitingFor: wait.ForAll(
 			wait.ForHTTP("/api/health").WithPort("8000/tcp").WithStatusCodeMatcher(func(status int) bool {
 				return status == 200
