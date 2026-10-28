@@ -131,6 +131,27 @@ func casdoorImage() string {
 func setupLocalContainer(ctx context.Context, t *testing.T) *TestEnv {
 	t.Helper()
 
+	container, endpoint := startCasdoorContainer(ctx, t)
+
+	config, err := fetchConfigViaAPI(endpoint, defaultAdminPassword)
+	if err != nil {
+		_ = container.Terminate(ctx)
+		t.Fatalf("Failed to fetch config via API: %v", err)
+	}
+
+	t.Logf("Using local container at %s", endpoint)
+
+	return &TestEnv{
+		Config:    *config,
+		Container: container,
+	}
+}
+
+// startCasdoorContainer starts a Casdoor container and returns it with its
+// endpoint once the server is ready. The caller terminates it.
+func startCasdoorContainer(ctx context.Context, t *testing.T) (testcontainers.Container, string) {
+	t.Helper()
+
 	image := casdoorImage()
 	t.Logf("Using Casdoor image %s", image)
 
@@ -173,18 +194,7 @@ func setupLocalContainer(ctx context.Context, t *testing.T) *TestEnv {
 	// Wait for Casdoor to be fully ready.
 	time.Sleep(2 * time.Second)
 
-	config, err := fetchConfigViaAPI(endpoint, defaultAdminPassword)
-	if err != nil {
-		_ = container.Terminate(ctx)
-		t.Fatalf("Failed to fetch config via API: %v", err)
-	}
-
-	t.Logf("Using local container at %s", endpoint)
-
-	return &TestEnv{
-		Config:    *config,
-		Container: container,
-	}
+	return container, endpoint
 }
 
 // fetchConfigViaAPI logs in with admin credentials and fetches application config via API.
