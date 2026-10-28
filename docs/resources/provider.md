@@ -305,6 +305,7 @@ resource "casdoor_provider" "notification_slack" {
 - `provider_url` (String) The provider URL.
 - `receiver` (String) Receiver for notifications.
 - `region_id` (String) Region ID for cloud providers.
+- `require_message_authenticator` (Boolean) Whether to verify the Message-Authenticator attribute of RADIUS responses, for RADIUS MFA providers (Casdoor 4.x).
 - `scopes` (String) OAuth scopes (comma-separated).
 - `sign_name` (String) Sign name for SMS providers.
 - `ssl_mode` (String) The SSL mode for database connections (e.g., 'disable', 'require', 'verify-full').

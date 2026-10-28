@@ -123,6 +123,7 @@ resource "casdoor_user" "admin" {
 - `title` (String) The user's job title.
 - `totp_secret` (String, Sensitive) The TOTP secret for MFA.
 - `type` (String) The user type (e.g., 'normal-user').
+- `uid_number` (Number) The POSIX uid the built-in LDAP server publishes for the user (Casdoor 4.x); 0 when unassigned.
 
 ### Read-Only
 

@@ -50,6 +50,7 @@ resource "casdoor_group" "backend" {
 
 - `contact_email` (String) The contact email for the group.
 - `display_name` (String) The display name of the group.
+- `gid_number` (Number) The POSIX gid number of the group, published by Casdoor's built-in LDAP server (Casdoor 4.x); 0 means unassigned. LDAP sync assigns it to synced groups, so when it is not configured the server's value is kept.
 - `is_enabled` (Boolean) Whether the group is enabled.
 - `is_top_group` (Boolean) Whether this is a top-level group.
 - `key` (String) The key identifier of the group.

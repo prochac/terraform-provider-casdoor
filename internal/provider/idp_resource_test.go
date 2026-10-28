@@ -29,6 +29,7 @@ func TestAccIdpResource_basic(t *testing.T) {
 					resource.TestCheckResourceAttr(resourceName, "type", "GitHub"),
 					resource.TestCheckResourceAttr(resourceName, "client_id", "test-client-id"),
 					resource.TestCheckResourceAttr(resourceName, "client_secret", "test-client-secret"),
+					resource.TestCheckResourceAttr(resourceName, "require_message_authenticator", "false"),
 				),
 			},
 			// Update and Read testing

@@ -41,6 +41,9 @@ type TokenResourceModel struct {
 	RefreshToken     types.String `tfsdk:"refresh_token"`
 	AccessTokenHash  types.String `tfsdk:"access_token_hash"`
 	RefreshTokenHash types.String `tfsdk:"refresh_token_hash"`
+	IdToken          types.String `tfsdk:"id_token"`
+	IdTokenHash      types.String `tfsdk:"id_token_hash"`
+	SessionId        types.String `tfsdk:"session_id"`
 	ExpiresIn        types.Int64  `tfsdk:"expires_in"`
 	Scope            types.String `tfsdk:"scope"`
 	TokenType        types.String `tfsdk:"token_type"`
@@ -139,6 +142,26 @@ func (r *TokenResource) Schema(_ context.Context, _ resource.SchemaRequest, resp
 					stringplanmodifier.UseStateForUnknown(),
 				},
 			},
+			"id_token": schema.StringAttribute{
+				Description: "The OpenID Connect ID token (Casdoor 4.x).",
+				Optional:    true,
+				Computed:    true,
+				Sensitive:   true,
+				Default:     stringdefault.StaticString(""),
+			},
+			"id_token_hash": schema.StringAttribute{
+				Description: "The hash of the ID token (Casdoor 4.x).",
+				Computed:    true,
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.UseStateForUnknown(),
+				},
+			},
+			"session_id": schema.StringAttribute{
+				Description: "The ID of the Casdoor login session that issued the token (Casdoor 4.x).",
+				Optional:    true,
+				Computed:    true,
+				Default:     stringdefault.StaticString(""),
+			},
 			"expires_in": schema.Int64Attribute{
 				Description: "Token expiration time in seconds.",
 				Optional:    true,
@@ -213,6 +236,8 @@ func tokenPlanToSDK(plan TokenResourceModel, createdTime string) *casdoorsdk.Tok
 		Code:          plan.Code.ValueString(),
 		AccessToken:   plan.AccessToken.ValueString(),
 		RefreshToken:  plan.RefreshToken.ValueString(),
+		IdToken:       plan.IdToken.ValueString(),
+		SessionId:     plan.SessionId.ValueString(),
 		ExpiresIn:     int(plan.ExpiresIn.ValueInt64()),
 		Scope:         plan.Scope.ValueString(),
 		TokenType:     plan.TokenType.ValueString(),
@@ -259,6 +284,8 @@ func (r *TokenResource) Create(ctx context.Context, req resource.CreateRequest, 
 		plan.RefreshToken = types.StringValue(createdToken.RefreshToken)
 		plan.AccessTokenHash = types.StringValue(createdToken.AccessTokenHash)
 		plan.RefreshTokenHash = types.StringValue(createdToken.RefreshTokenHash)
+		plan.IdToken = types.StringValue(createdToken.IdToken)
+		plan.IdTokenHash = types.StringValue(createdToken.IdTokenHash)
 	}
 
 	plan.ID = types.StringValue(plan.Owner.ValueString() + "/" + plan.Name.ValueString())
@@ -299,6 +326,9 @@ func (r *TokenResource) Read(ctx context.Context, req resource.ReadRequest, resp
 	state.RefreshToken = types.StringValue(token.RefreshToken)
 	state.AccessTokenHash = types.StringValue(token.AccessTokenHash)
 	state.RefreshTokenHash = types.StringValue(token.RefreshTokenHash)
+	state.IdToken = types.StringValue(token.IdToken)
+	state.IdTokenHash = types.StringValue(token.IdTokenHash)
+	state.SessionId = types.StringValue(token.SessionId)
 	state.ExpiresIn = types.Int64Value(int64(token.ExpiresIn))
 	state.Scope = types.StringValue(token.Scope)
 	state.TokenType = types.StringValue(token.TokenType)

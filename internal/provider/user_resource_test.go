@@ -59,6 +59,7 @@ func TestAccUserResource_basic(t *testing.T) {
 					resource.TestCheckResourceAttr(resourceName, "display_name", "Test User"),
 					resource.TestCheckResourceAttr(resourceName, "owner", config.OrganizationName),
 					resource.TestCheckResourceAttr(resourceName, "type", "normal-user"),
+					resource.TestCheckResourceAttr(resourceName, "uid_number", "0"),
 					resource.TestCheckResourceAttrSet(resourceName, "id"),
 				),
 			},

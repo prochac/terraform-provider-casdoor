@@ -163,6 +163,11 @@ type OrganizationResourceModel struct {
 	BalanceCurrency        types.String  `tfsdk:"balance_currency"`
 	AccountMenu            types.String  `tfsdk:"account_menu"`
 	DcrPolicy              types.String  `tfsdk:"dcr_policy"`
+	PasswordHistoryCount   types.Int64   `tfsdk:"password_history_count"`
+	DefaultTokenFields     types.List    `tfsdk:"default_token_fields"`
+	EnableExclusiveSignin  types.Bool    `tfsdk:"enable_exclusive_signin"`
+	MaxSessions            types.Int64   `tfsdk:"max_sessions"`
+	DisableConsole         types.Bool    `tfsdk:"disable_console"`
 }
 
 func NewOrganizationResource() resource.Resource {
@@ -523,6 +528,35 @@ func (r *OrganizationResource) Schema(_ context.Context, _ resource.SchemaReques
 				Computed:    true,
 				Default:     stringdefault.StaticString(""),
 			},
+			"password_history_count": schema.Int64Attribute{
+				Description: "Number of recent passwords, the current one included, that a user cannot reuse when changing the password (Casdoor 4.x); capped at 24, and 0 or 1 only rejects the current password.",
+				Optional:    true,
+				Computed:    true,
+				Default:     int64default.StaticInt64(0),
+			},
+			"default_token_fields": schema.ListAttribute{
+				Description: "Token fields (the JWT-Custom claim set) given to new applications of the organization that do not set their own (Casdoor 4.x).",
+				Optional:    true,
+				ElementType: types.StringType,
+			},
+			"enable_exclusive_signin": schema.BoolAttribute{
+				Description: "Whether to limit the number of concurrent sign-in sessions of the organization's users to `max_sessions` (Casdoor 4.x).",
+				Optional:    true,
+				Computed:    true,
+				Default:     booldefault.StaticBool(false),
+			},
+			"max_sessions": schema.Int64Attribute{
+				Description: "Maximum concurrent sessions per user when `enable_exclusive_signin` is set (Casdoor 4.x); 0 or 1 allows a single session, older sessions are signed out.",
+				Optional:    true,
+				Computed:    true,
+				Default:     int64default.StaticInt64(0),
+			},
+			"disable_console": schema.BoolAttribute{
+				Description: "Whether to block the Casdoor web console for the organization's non-admin users (Casdoor 4.x). Enforced by the web UI only; the API is not affected.",
+				Optional:    true,
+				Computed:    true,
+				Default:     booldefault.StaticBool(false),
+			},
 		},
 	}
 }
@@ -562,6 +596,8 @@ func organizationPlanToSDK(ctx context.Context, plan OrganizationResourceModel, 
 	userNavItems, d := stringListToSDK(ctx, plan.UserNavItems)
 	diags.Append(d...)
 	widgetItems, d := stringListToSDK(ctx, plan.WidgetItems)
+	diags.Append(d...)
+	defaultTokenFields, d := stringListToSDK(ctx, plan.DefaultTokenFields)
 	diags.Append(d...)
 	if diags.HasError() {
 		return nil, diags
@@ -663,6 +699,11 @@ func organizationPlanToSDK(ctx context.Context, plan OrganizationResourceModel, 
 		BalanceCurrency:        plan.BalanceCurrency.ValueString(),
 		AccountMenu:            plan.AccountMenu.ValueString(),
 		DcrPolicy:              plan.DcrPolicy.ValueString(),
+		PasswordHistoryCount:   int(plan.PasswordHistoryCount.ValueInt64()),
+		DefaultTokenFields:     defaultTokenFields,
+		EnableExclusiveSignin:  plan.EnableExclusiveSignin.ValueBool(),
+		MaxSessions:            int(plan.MaxSessions.ValueInt64()),
+		DisableConsole:         plan.DisableConsole.ValueBool(),
 	}, diags
 }
 
@@ -721,6 +762,8 @@ func (r *OrganizationResource) Create(ctx context.Context, req resource.CreateRe
 		plan.UserNavItems, diags = stringListFromSDK(ctx, createdOrg.UserNavItems)
 		resp.Diagnostics.Append(diags...)
 		plan.WidgetItems, diags = stringListFromSDK(ctx, createdOrg.WidgetItems)
+		resp.Diagnostics.Append(diags...)
+		plan.DefaultTokenFields, diags = stringListFromSDK(ctx, createdOrg.DefaultTokenFields)
 		resp.Diagnostics.Append(diags...)
 		if len(createdOrg.MfaItems) == 0 {
 			plan.MfaItems = types.ListNull(types.ObjectType{AttrTypes: MfaItemAttrTypes()})
@@ -814,6 +857,10 @@ func (r *OrganizationResource) Read(ctx context.Context, req resource.ReadReques
 	state.BalanceCurrency = types.StringValue(org.BalanceCurrency)
 	state.AccountMenu = types.StringValue(org.AccountMenu)
 	state.DcrPolicy = types.StringValue(org.DcrPolicy)
+	state.PasswordHistoryCount = types.Int64Value(int64(org.PasswordHistoryCount))
+	state.EnableExclusiveSignin = types.BoolValue(org.EnableExclusiveSignin)
+	state.MaxSessions = types.Int64Value(int64(org.MaxSessions))
+	state.DisableConsole = types.BoolValue(org.DisableConsole)
 
 	// Convert string slices to list types.
 	var diags diag.Diagnostics
@@ -833,6 +880,8 @@ func (r *OrganizationResource) Read(ctx context.Context, req resource.ReadReques
 	state.UserNavItems, diags = stringListFromSDK(ctx, org.UserNavItems)
 	resp.Diagnostics.Append(diags...)
 	state.WidgetItems, diags = stringListFromSDK(ctx, org.WidgetItems)
+	resp.Diagnostics.Append(diags...)
+	state.DefaultTokenFields, diags = stringListFromSDK(ctx, org.DefaultTokenFields)
 	resp.Diagnostics.Append(diags...)
 
 	// Convert ThemeData to object type.
@@ -914,6 +963,8 @@ func (r *OrganizationResource) Update(ctx context.Context, req resource.UpdateRe
 	plan.UserNavItems, diags = stringListFromSDK(ctx, org.UserNavItems)
 	resp.Diagnostics.Append(diags...)
 	plan.WidgetItems, diags = stringListFromSDK(ctx, org.WidgetItems)
+	resp.Diagnostics.Append(diags...)
+	plan.DefaultTokenFields, diags = stringListFromSDK(ctx, org.DefaultTokenFields)
 	resp.Diagnostics.Append(diags...)
 	if len(org.MfaItems) == 0 {
 		plan.MfaItems = types.ListNull(types.ObjectType{AttrTypes: MfaItemAttrTypes()})

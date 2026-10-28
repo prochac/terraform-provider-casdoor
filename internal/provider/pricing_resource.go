@@ -39,6 +39,8 @@ type PricingResourceModel struct {
 	Description   types.String `tfsdk:"description"`
 	Plans         types.List   `tfsdk:"plans"`
 	IsEnabled     types.Bool   `tfsdk:"is_enabled"`
+	IsInviteOnly  types.Bool   `tfsdk:"is_invite_only"`
+	Users         types.List   `tfsdk:"users"`
 	TrialDuration types.Int64  `tfsdk:"trial_duration"`
 	Application   types.String `tfsdk:"application"`
 }
@@ -110,6 +112,21 @@ func (r *PricingResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 				Computed:    true,
 				Default:     booldefault.StaticBool(true),
 			},
+			"is_invite_only": schema.BoolAttribute{
+				Description: "Whether the pricing is limited to invited users (Casdoor 4.x). Invited users are listed in `users`; when that list is empty, the pricing is open to all users of the owner organization.",
+				Optional:    true,
+				Computed:    true,
+				Default:     booldefault.StaticBool(false),
+			},
+			"users": schema.ListAttribute{
+				Description: "Names of the users allowed to see and buy an invite-only pricing (Casdoor 4.x).",
+				Optional:    true,
+				Computed:    true,
+				ElementType: types.StringType,
+				PlanModifiers: []planmodifier.List{
+					listplanmodifier.UseStateForUnknown(),
+				},
+			},
 			"trial_duration": schema.Int64Attribute{
 				Description: "The trial duration in days.",
 				Optional:    true,
@@ -149,6 +166,12 @@ func pricingPlanToSDK(ctx context.Context, plan PricingResourceModel, createdTim
 		return nil, diags
 	}
 
+	users, d := stringListToSDK(ctx, plan.Users)
+	diags.Append(d...)
+	if diags.HasError() {
+		return nil, diags
+	}
+
 	return &casdoorsdk.Pricing{
 		Owner:         plan.Owner.ValueString(),
 		Name:          plan.Name.ValueString(),
@@ -157,6 +180,8 @@ func pricingPlanToSDK(ctx context.Context, plan PricingResourceModel, createdTim
 		Description:   plan.Description.ValueString(),
 		Plans:         plans,
 		IsEnabled:     plan.IsEnabled.ValueBool(),
+		IsInviteOnly:  plan.IsInviteOnly.ValueBool(),
+		Users:         users,
 		TrialDuration: int(plan.TrialDuration.ValueInt64()),
 		Application:   plan.Application.ValueString(),
 	}, diags
@@ -207,6 +232,8 @@ func (r *PricingResource) Create(ctx context.Context, req resource.CreateRequest
 	plan.CreatedTime = types.StringValue(createdPricing.CreatedTime)
 	plansList, _ := types.ListValueFrom(ctx, types.StringType, createdPricing.Plans)
 	plan.Plans = plansList
+	usersList, _ := types.ListValueFrom(ctx, types.StringType, createdPricing.Users)
+	plan.Users = usersList
 
 	plan.ID = types.StringValue(plan.Owner.ValueString() + "/" + plan.Name.ValueString())
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
@@ -241,11 +268,14 @@ func (r *PricingResource) Read(ctx context.Context, req resource.ReadRequest, re
 	state.DisplayName = types.StringValue(pricing.DisplayName)
 	state.Description = types.StringValue(pricing.Description)
 	state.IsEnabled = types.BoolValue(pricing.IsEnabled)
+	state.IsInviteOnly = types.BoolValue(pricing.IsInviteOnly)
 	state.TrialDuration = types.Int64Value(int64(pricing.TrialDuration))
 	state.Application = types.StringValue(pricing.Application)
 
 	plansList, _ := types.ListValueFrom(ctx, types.StringType, pricing.Plans)
 	state.Plans = plansList
+	usersList, _ := types.ListValueFrom(ctx, types.StringType, pricing.Users)
+	state.Users = usersList
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }

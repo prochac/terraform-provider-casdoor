@@ -199,6 +199,7 @@ type ApplicationResourceModel struct {
 	Title        types.String `tfsdk:"title"`
 	Favicon      types.String `tfsdk:"favicon"`
 	Logo         types.String `tfsdk:"logo"`
+	LogoDark     types.String `tfsdk:"logo_dark"`
 	HomepageURL  types.String `tfsdk:"homepage_url"`
 	Description  types.String `tfsdk:"description"`
 	Organization types.String `tfsdk:"organization"`
@@ -206,22 +207,23 @@ type ApplicationResourceModel struct {
 	DefaultGroup types.String `tfsdk:"default_group"`
 
 	// Enable/disable flags
-	EnablePassword               types.Bool `tfsdk:"enable_password"`
-	EnableSignUp                 types.Bool `tfsdk:"enable_sign_up"`
-	EnableSigninSession          types.Bool `tfsdk:"enable_signin_session"`
-	EnableAutoSignin             types.Bool `tfsdk:"enable_auto_signin"`
-	EnableCodeSignin             types.Bool `tfsdk:"enable_code_signin"`
-	EnableExclusiveSignin        types.Bool `tfsdk:"enable_exclusive_signin"`
-	EnableSamlCompress           types.Bool `tfsdk:"enable_saml_compress"`
-	EnableSamlC14n10             types.Bool `tfsdk:"enable_saml_c14n10"`
-	EnableSamlPostBinding        types.Bool `tfsdk:"enable_saml_post_binding"`
-	EnableSamlAssertionSignature types.Bool `tfsdk:"enable_saml_assertion_signature"`
-	DisableSamlAttributes        types.Bool `tfsdk:"disable_saml_attributes"`
-	UseEmailAsSamlNameId         types.Bool `tfsdk:"use_email_as_saml_name_id"`
-	EnableWebAuthn               types.Bool `tfsdk:"enable_web_authn"`
-	EnableLinkWithEmail          types.Bool `tfsdk:"enable_link_with_email"`
-	DisableSignin                types.Bool `tfsdk:"disable_signin"`
-	IsShared                     types.Bool `tfsdk:"is_shared"`
+	EnablePassword               types.Bool  `tfsdk:"enable_password"`
+	EnableSignUp                 types.Bool  `tfsdk:"enable_sign_up"`
+	EnableSigninSession          types.Bool  `tfsdk:"enable_signin_session"`
+	EnableAutoSignin             types.Bool  `tfsdk:"enable_auto_signin"`
+	EnableCodeSignin             types.Bool  `tfsdk:"enable_code_signin"`
+	EnableExclusiveSignin        types.Bool  `tfsdk:"enable_exclusive_signin"`
+	MaxSessions                  types.Int64 `tfsdk:"max_sessions"`
+	EnableSamlCompress           types.Bool  `tfsdk:"enable_saml_compress"`
+	EnableSamlC14n10             types.Bool  `tfsdk:"enable_saml_c14n10"`
+	EnableSamlPostBinding        types.Bool  `tfsdk:"enable_saml_post_binding"`
+	EnableSamlAssertionSignature types.Bool  `tfsdk:"enable_saml_assertion_signature"`
+	DisableSamlAttributes        types.Bool  `tfsdk:"disable_saml_attributes"`
+	UseEmailAsSamlNameId         types.Bool  `tfsdk:"use_email_as_saml_name_id"`
+	EnableWebAuthn               types.Bool  `tfsdk:"enable_web_authn"`
+	EnableLinkWithEmail          types.Bool  `tfsdk:"enable_link_with_email"`
+	DisableSignin                types.Bool  `tfsdk:"disable_signin"`
+	IsShared                     types.Bool  `tfsdk:"is_shared"`
 
 	// OAuth/Token
 	ClientID             types.String  `tfsdk:"client_id"`
@@ -229,6 +231,7 @@ type ApplicationResourceModel struct {
 	RedirectURIs         types.List    `tfsdk:"redirect_uris"`
 	TokenFormat          types.String  `tfsdk:"token_format"`
 	TokenSigningMethod   types.String  `tfsdk:"token_signing_method"`
+	TokenGroupFormat     types.String  `tfsdk:"token_group_format"`
 	TokenFields          types.List    `tfsdk:"token_fields"`
 	TokenAttributes      types.List    `tfsdk:"token_attributes"`
 	ExpireInHours        types.Float64 `tfsdk:"expire_in_hours"`
@@ -237,9 +240,10 @@ type ApplicationResourceModel struct {
 	GrantTypes           types.List    `tfsdk:"grant_types"`
 
 	// SAML
-	SamlReplyUrl      types.String `tfsdk:"saml_reply_url"`
-	SamlHashAlgorithm types.String `tfsdk:"saml_hash_algorithm"`
-	SamlAttributes    types.List   `tfsdk:"saml_attributes"`
+	SamlReplyUrl        types.String `tfsdk:"saml_reply_url"`
+	SamlSingleLogoutUrl types.String `tfsdk:"saml_single_logout_url"`
+	SamlHashAlgorithm   types.String `tfsdk:"saml_hash_algorithm"`
+	SamlAttributes      types.List   `tfsdk:"saml_attributes"`
 
 	// URLs
 	SignupUrl      types.String `tfsdk:"signup_url"`
@@ -368,6 +372,12 @@ func (r *ApplicationResource) Schema(_ context.Context, _ resource.SchemaRequest
 				Computed:    true,
 				Default:     stringdefault.StaticString(""),
 			},
+			"logo_dark": schema.StringAttribute{
+				Description: "The logo URL of the application shown in dark mode (Casdoor 4.x); empty means `logo` is used.",
+				Optional:    true,
+				Computed:    true,
+				Default:     stringdefault.StaticString(""),
+			},
 			"homepage_url": schema.StringAttribute{
 				Description: "The homepage URL of the application.",
 				Optional:    true,
@@ -436,6 +446,12 @@ func (r *ApplicationResource) Schema(_ context.Context, _ resource.SchemaRequest
 				Optional:    true,
 				Computed:    true,
 				Default:     booldefault.StaticBool(false),
+			},
+			"max_sessions": schema.Int64Attribute{
+				Description: "Maximum concurrent sessions per user in this application when `enable_exclusive_signin` is set (Casdoor 4.x); 0 or 1 allows a single session, older sessions are signed out.",
+				Optional:    true,
+				Computed:    true,
+				Default:     int64default.StaticInt64(0),
 			},
 			"enable_saml_compress": schema.BoolAttribute{
 				Description: "Whether SAML response compression is enabled.",
@@ -535,6 +551,12 @@ func (r *ApplicationResource) Schema(_ context.Context, _ resource.SchemaRequest
 				Computed:    true,
 				Default:     stringdefault.StaticString(""),
 			},
+			"token_group_format": schema.StringAttribute{
+				Description: "How the user's groups are written to issued tokens (Casdoor 4.x): empty or 'ID' for 'org/group' IDs, 'Path' for the full group path, 'Name' for the group name only.",
+				Optional:    true,
+				Computed:    true,
+				Default:     stringdefault.StaticString(""),
+			},
 			"token_fields": schema.ListAttribute{
 				Description: "Additional fields to include in the token.",
 				Optional:    true,
@@ -599,6 +621,12 @@ func (r *ApplicationResource) Schema(_ context.Context, _ resource.SchemaRequest
 			// SAML
 			"saml_reply_url": schema.StringAttribute{
 				Description: "The SAML reply URL (Assertion Consumer Service URL).",
+				Optional:    true,
+				Computed:    true,
+				Default:     stringdefault.StaticString(""),
+			},
+			"saml_single_logout_url": schema.StringAttribute{
+				Description: "The SAML Single Logout endpoint of the service provider (Casdoor 4.x); empty disables SAML single logout for the application.",
 				Optional:    true,
 				Computed:    true,
 				Default:     stringdefault.StaticString(""),
@@ -1282,6 +1310,7 @@ func applicationPlanToSDK(ctx context.Context, plan ApplicationResourceModel, cr
 		Title:                        plan.Title.ValueString(),
 		Favicon:                      plan.Favicon.ValueString(),
 		Logo:                         plan.Logo.ValueString(),
+		LogoDark:                     plan.LogoDark.ValueString(),
 		HomepageUrl:                  plan.HomepageURL.ValueString(),
 		Description:                  plan.Description.ValueString(),
 		Organization:                 plan.Organization.ValueString(),
@@ -1293,6 +1322,7 @@ func applicationPlanToSDK(ctx context.Context, plan ApplicationResourceModel, cr
 		EnableAutoSignin:             plan.EnableAutoSignin.ValueBool(),
 		EnableCodeSignin:             plan.EnableCodeSignin.ValueBool(),
 		EnableExclusiveSignin:        plan.EnableExclusiveSignin.ValueBool(),
+		MaxSessions:                  int(plan.MaxSessions.ValueInt64()),
 		EnableSamlCompress:           plan.EnableSamlCompress.ValueBool(),
 		EnableSamlC14n10:             plan.EnableSamlC14n10.ValueBool(),
 		EnableSamlPostBinding:        plan.EnableSamlPostBinding.ValueBool(),
@@ -1308,6 +1338,7 @@ func applicationPlanToSDK(ctx context.Context, plan ApplicationResourceModel, cr
 		RedirectUris:                 redirectURIs,
 		TokenFormat:                  plan.TokenFormat.ValueString(),
 		TokenSigningMethod:           plan.TokenSigningMethod.ValueString(),
+		TokenGroupFormat:             plan.TokenGroupFormat.ValueString(),
 		TokenFields:                  tokenFields,
 		TokenAttributes:              tokenAttributes,
 		ExpireInHours:                plan.ExpireInHours.ValueFloat64(),
@@ -1315,6 +1346,7 @@ func applicationPlanToSDK(ctx context.Context, plan ApplicationResourceModel, cr
 		CookieExpireInHours:          plan.CookieExpireInHours.ValueInt64(),
 		GrantTypes:                   grantTypes,
 		SamlReplyUrl:                 plan.SamlReplyUrl.ValueString(),
+		SamlSingleLogoutUrl:          plan.SamlSingleLogoutUrl.ValueString(),
 		SamlHashAlgorithm:            plan.SamlHashAlgorithm.ValueString(),
 		SamlAttributes:               samlAttributes,
 		SignupUrl:                    plan.SignupUrl.ValueString(),
@@ -1679,6 +1711,7 @@ func (r *ApplicationResource) Read(ctx context.Context, req resource.ReadRequest
 	state.Title = types.StringValue(app.Title)
 	state.Favicon = types.StringValue(app.Favicon)
 	state.Logo = types.StringValue(app.Logo)
+	state.LogoDark = types.StringValue(app.LogoDark)
 	state.HomepageURL = types.StringValue(app.HomepageUrl)
 	state.Description = types.StringValue(app.Description)
 	state.Organization = types.StringValue(app.Organization)
@@ -1690,6 +1723,7 @@ func (r *ApplicationResource) Read(ctx context.Context, req resource.ReadRequest
 	state.EnableAutoSignin = types.BoolValue(app.EnableAutoSignin)
 	state.EnableCodeSignin = types.BoolValue(app.EnableCodeSignin)
 	state.EnableExclusiveSignin = types.BoolValue(app.EnableExclusiveSignin)
+	state.MaxSessions = types.Int64Value(int64(app.MaxSessions))
 	state.EnableSamlCompress = types.BoolValue(app.EnableSamlCompress)
 	state.EnableSamlC14n10 = types.BoolValue(app.EnableSamlC14n10)
 	state.EnableSamlPostBinding = types.BoolValue(app.EnableSamlPostBinding)
@@ -1704,10 +1738,12 @@ func (r *ApplicationResource) Read(ctx context.Context, req resource.ReadRequest
 	state.ClientSecret = types.StringValue(app.ClientSecret)
 	state.TokenFormat = types.StringValue(app.TokenFormat)
 	state.TokenSigningMethod = types.StringValue(app.TokenSigningMethod)
+	state.TokenGroupFormat = types.StringValue(app.TokenGroupFormat)
 	state.ExpireInHours = types.Float64Value(app.ExpireInHours)
 	state.RefreshExpireInHours = types.Float64Value(app.RefreshExpireInHours)
 	state.CookieExpireInHours = types.Int64Value(app.CookieExpireInHours)
 	state.SamlReplyUrl = types.StringValue(app.SamlReplyUrl)
+	state.SamlSingleLogoutUrl = types.StringValue(app.SamlSingleLogoutUrl)
 	state.SamlHashAlgorithm = types.StringValue(app.SamlHashAlgorithm)
 	state.SignupUrl = types.StringValue(app.SignupUrl)
 	state.SigninUrl = types.StringValue(app.SigninUrl)

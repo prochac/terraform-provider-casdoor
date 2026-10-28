@@ -40,6 +40,7 @@ type LdapResourceModel struct {
 	Port                types.Int64  `tfsdk:"port"`
 	EnableSsl           types.Bool   `tfsdk:"enable_ssl"`
 	AllowSelfSignedCert types.Bool   `tfsdk:"allow_self_signed_cert"`
+	EnablePasswordReset types.Bool   `tfsdk:"enable_password_reset"`
 	Username            types.String `tfsdk:"username"`
 	Password            types.String `tfsdk:"password"`
 	BaseDn              types.String `tfsdk:"base_dn"`
@@ -105,6 +106,12 @@ func (r *LdapResource) Schema(_ context.Context, _ resource.SchemaRequest, resp 
 			},
 			"allow_self_signed_cert": schema.BoolAttribute{
 				Description: "Whether to allow self-signed certificates when using SSL.",
+				Optional:    true,
+				Computed:    true,
+				Default:     booldefault.StaticBool(false),
+			},
+			"enable_password_reset": schema.BoolAttribute{
+				Description: "Whether users synced from this LDAP server may reset a forgotten password through Casdoor (Casdoor 4.x). The bind account needs write access to the directory for this to work.",
 				Optional:    true,
 				Computed:    true,
 				Default:     booldefault.StaticBool(false),
@@ -214,6 +221,7 @@ func ldapPlanToSDK(ctx context.Context, plan LdapResourceModel, createdTime, las
 		Port:                int(plan.Port.ValueInt64()),
 		EnableSsl:           plan.EnableSsl.ValueBool(),
 		AllowSelfSignedCert: plan.AllowSelfSignedCert.ValueBool(),
+		EnablePasswordReset: plan.EnablePasswordReset.ValueBool(),
 		Username:            plan.Username.ValueString(),
 		Password:            plan.Password.ValueString(),
 		BaseDn:              plan.BaseDn.ValueString(),
@@ -306,6 +314,7 @@ func (r *LdapResource) Read(ctx context.Context, req resource.ReadRequest, resp 
 	state.Port = types.Int64Value(int64(ldap.Port))
 	state.EnableSsl = types.BoolValue(ldap.EnableSsl)
 	state.AllowSelfSignedCert = types.BoolValue(ldap.AllowSelfSignedCert)
+	state.EnablePasswordReset = types.BoolValue(ldap.EnablePasswordReset)
 	state.Username = types.StringValue(ldap.Username)
 	// Password is always masked by Casdoor API ("***"), preserve from state.
 	// On import (when state is null) fall back to empty string.

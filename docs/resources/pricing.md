@@ -57,8 +57,10 @@ resource "casdoor_pricing" "with_trial" {
 - `description` (String) The description of the pricing.
 - `display_name` (String) The display name of the pricing.
 - `is_enabled` (Boolean) Whether the pricing is enabled.
+- `is_invite_only` (Boolean) Whether the pricing is limited to invited users (Casdoor 4.x). Invited users are listed in `users`; when that list is empty, the pricing is open to all users of the owner organization.
 - `plans` (List of String) List of plan names included in this pricing.
 - `trial_duration` (Number) The trial duration in days.
+- `users` (List of String) Names of the users allowed to see and buy an invite-only pricing (Casdoor 4.x).
 
 ### Read-Only
 

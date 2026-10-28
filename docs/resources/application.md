@@ -248,6 +248,8 @@ output "client_secret" {
 - `ip_whitelist` (String) IP whitelist.
 - `is_shared` (Boolean) Whether the application is shared across organizations.
 - `logo` (String) The logo URL of the application.
+- `logo_dark` (String) The logo URL of the application shown in dark mode (Casdoor 4.x); empty means `logo` is used.
+- `max_sessions` (Number) Maximum concurrent sessions per user in this application when `enable_exclusive_signin` is set (Casdoor 4.x); 0 or 1 allows a single session, older sessions are signed out.
 - `order` (Number) Display order of the application.
 - `org_choice_mode` (String) Organization choice mode for multi-org applications.
 - `other_domains` (List of String) Additional domains for the application.
@@ -258,6 +260,7 @@ output "client_secret" {
 - `saml_attributes` (Attributes List) SAML attribute mappings. (see [below for nested schema](#nestedatt--saml_attributes))
 - `saml_hash_algorithm` (String) The SAML hash algorithm.
 - `saml_reply_url` (String) The SAML reply URL (Assertion Consumer Service URL).
+- `saml_single_logout_url` (String) The SAML Single Logout endpoint of the service provider (Casdoor 4.x); empty disables SAML single logout for the application.
 - `scopes` (Attributes List) List of OAuth scopes for MCP tool authorization. (see [below for nested schema](#nestedatt--scopes))
 - `signin_html` (String) Custom HTML for the signin page.
 - `signin_items` (Attributes List) List of signin form items. (see [below for nested schema](#nestedatt--signin_items))
@@ -275,6 +278,7 @@ output "client_secret" {
 - `token_attributes` (Attributes List) Token attribute mappings. (see [below for nested schema](#nestedatt--token_attributes))
 - `token_fields` (List of String) Additional fields to include in the token.
 - `token_format` (String) The token format. Valid values: JWT, JWT-Empty.
+- `token_group_format` (String) How the user's groups are written to issued tokens (Casdoor 4.x): empty or 'ID' for 'org/group' IDs, 'Path' for the full group path, 'Name' for the group name only.
 - `token_signing_method` (String) The token signing method (e.g., RS256).
 - `type` (String) The type of the application.
 - `upstream_host` (String) The upstream host for reverse proxy.
