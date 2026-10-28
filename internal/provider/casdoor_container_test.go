@@ -4,18 +4,14 @@ package provider
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"net/http"
 	"os/exec"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/casdoor/casdoor-go-sdk/casdoorsdk"
 	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
-	"github.com/testcontainers/testcontainers-go"
-	"github.com/testcontainers/testcontainers-go/wait"
 )
 
 // TestCasdoorContainerConnectivity tests basic connectivity to Casdoor running in a container.
@@ -27,26 +23,7 @@ func TestCasdoorContainerConnectivity(t *testing.T) {
 
 	ctx := context.Background()
 
-	// Start the Casdoor all-in-one container.
-	req := testcontainers.ContainerRequest{
-		Image:        casdoorImage(),
-		ExposedPorts: []string{"8000/tcp"},
-		Env:          map[string]string{"initAdminPassword": defaultAdminPassword},
-		WaitingFor: wait.ForAll(
-			wait.ForHTTP("/api/health").WithPort("8000/tcp").WithStatusCodeMatcher(func(status int) bool {
-				return status == 200
-			}),
-			wait.ForLog("http server Running on"),
-		).WithDeadline(180 * time.Second),
-	}
-
-	container, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
-		ContainerRequest: req,
-		Started:          true,
-	})
-	if err != nil {
-		t.Fatalf("Failed to start casdoor container: %v", err)
-	}
+	container, endpoint := startCasdoorContainer(ctx, t)
 
 	// Always cleanup.
 	t.Cleanup(func() {
@@ -55,22 +32,7 @@ func TestCasdoorContainerConnectivity(t *testing.T) {
 		}
 	})
 
-	// Get container endpoint.
-	host, err := container.Host(ctx)
-	if err != nil {
-		t.Fatalf("Failed to get container host: %v", err)
-	}
-
-	port, err := container.MappedPort(ctx, "8000")
-	if err != nil {
-		t.Fatalf("Failed to get container port: %v", err)
-	}
-
-	endpoint := fmt.Sprintf("http://%s:%s", host, port.Port())
 	t.Logf("Casdoor endpoint: %s", endpoint)
-
-	// Wait a bit for full initialization.
-	time.Sleep(3 * time.Second)
 
 	// Test 1: Verify port is accessible using docker CLI.
 	t.Run("docker_port_check", func(t *testing.T) {
