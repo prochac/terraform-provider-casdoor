@@ -225,27 +225,28 @@ func (r *TokenResource) Configure(_ context.Context, req resource.ConfigureReque
 	r.client = client
 }
 
-func tokenPlanToSDK(plan TokenResourceModel, createdTime string) *casdoorsdk.Token {
-	return &casdoorsdk.Token{
-		Owner:         plan.Owner.ValueString(),
-		Name:          plan.Name.ValueString(),
-		CreatedTime:   createdTime,
-		Application:   plan.Application.ValueString(),
-		Organization:  plan.Organization.ValueString(),
-		User:          plan.User.ValueString(),
-		Code:          plan.Code.ValueString(),
-		AccessToken:   plan.AccessToken.ValueString(),
-		RefreshToken:  plan.RefreshToken.ValueString(),
-		IdToken:       plan.IdToken.ValueString(),
-		SessionId:     plan.SessionId.ValueString(),
-		ExpiresIn:     int(plan.ExpiresIn.ValueInt64()),
-		Scope:         plan.Scope.ValueString(),
-		TokenType:     plan.TokenType.ValueString(),
-		CodeChallenge: plan.CodeChallenge.ValueString(),
-		CodeIsUsed:    plan.CodeIsUsed.ValueBool(),
-		CodeExpireIn:  plan.CodeExpireIn.ValueInt64(),
-		Resource:      plan.Resource.ValueString(),
-	}
+// tokenPlanToSDK applies a TokenResourceModel onto token, leaving fields the
+// provider does not manage untouched. Update passes the token fetched from the
+// server, because Casdoor overwrites every column on update.
+func tokenPlanToSDK(token *casdoorsdk.Token, plan TokenResourceModel, createdTime string) {
+	token.Owner = plan.Owner.ValueString()
+	token.Name = plan.Name.ValueString()
+	token.CreatedTime = createdTime
+	token.Application = plan.Application.ValueString()
+	token.Organization = plan.Organization.ValueString()
+	token.User = plan.User.ValueString()
+	token.Code = plan.Code.ValueString()
+	token.AccessToken = plan.AccessToken.ValueString()
+	token.RefreshToken = plan.RefreshToken.ValueString()
+	token.IdToken = plan.IdToken.ValueString()
+	token.SessionId = plan.SessionId.ValueString()
+	token.ExpiresIn = int(plan.ExpiresIn.ValueInt64())
+	token.Scope = plan.Scope.ValueString()
+	token.TokenType = plan.TokenType.ValueString()
+	token.CodeChallenge = plan.CodeChallenge.ValueString()
+	token.CodeIsUsed = plan.CodeIsUsed.ValueBool()
+	token.CodeExpireIn = plan.CodeExpireIn.ValueInt64()
+	token.Resource = plan.Resource.ValueString()
 }
 
 func (r *TokenResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -261,7 +262,8 @@ func (r *TokenResource) Create(ctx context.Context, req resource.CreateRequest, 
 		createdTime = time.Now().UTC().Format(time.RFC3339)
 	}
 
-	token := tokenPlanToSDK(plan, createdTime)
+	token := &casdoorsdk.Token{}
+	tokenPlanToSDK(token, plan, createdTime)
 
 	ok, err := r.client.AddToken(token)
 	if sdkError(&resp.Diagnostics, ok, err, fmt.Sprintf("creating token %q", plan.Name.ValueString())) {
@@ -348,7 +350,24 @@ func (r *TokenResource) Update(ctx context.Context, req resource.UpdateRequest, 
 		return
 	}
 
-	token := tokenPlanToSDK(plan, plan.CreatedTime.ValueString())
+	id := plan.Owner.ValueString() + "/" + plan.Name.ValueString()
+	token, err := r.client.GetToken(id)
+	if err != nil {
+		resp.Diagnostics.AddError(
+			"Error Reading Token",
+			fmt.Sprintf("Could not read token %q before update: %s", id, err),
+		)
+		return
+	}
+	if token == nil {
+		resp.Diagnostics.AddError(
+			"Error Reading Token",
+			fmt.Sprintf("Token %q not found before update", id),
+		)
+		return
+	}
+
+	tokenPlanToSDK(token, plan, plan.CreatedTime.ValueString())
 
 	ok, err := r.client.UpdateToken(token)
 	if sdkError(&resp.Diagnostics, ok, err, fmt.Sprintf("updating token %q", plan.Name.ValueString())) {

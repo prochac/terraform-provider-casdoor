@@ -160,21 +160,22 @@ func (r *AdapterResource) Configure(_ context.Context, req resource.ConfigureReq
 	r.client = client
 }
 
-func adapterPlanToSDK(plan AdapterResourceModel, createdTime string) *casdoorsdk.Adapter {
-	return &casdoorsdk.Adapter{
-		Owner:        plan.Owner.ValueString(),
-		Name:         plan.Name.ValueString(),
-		CreatedTime:  createdTime,
-		UseSameDb:    plan.UseSameDb.ValueBool(),
-		Type:         plan.Type.ValueString(),
-		DatabaseType: plan.DatabaseType.ValueString(),
-		Host:         plan.Host.ValueString(),
-		Port:         int(plan.Port.ValueInt64()),
-		User:         plan.User.ValueString(),
-		Password:     plan.Password.ValueString(),
-		Database:     plan.Database.ValueString(),
-		Table:        plan.Table.ValueString(),
-	}
+// adapterPlanToSDK applies an AdapterResourceModel onto adapter, leaving fields
+// the provider does not manage untouched. Update passes the adapter fetched
+// from the server, because Casdoor overwrites every column on update.
+func adapterPlanToSDK(adapter *casdoorsdk.Adapter, plan AdapterResourceModel, createdTime string) {
+	adapter.Owner = plan.Owner.ValueString()
+	adapter.Name = plan.Name.ValueString()
+	adapter.CreatedTime = createdTime
+	adapter.UseSameDb = plan.UseSameDb.ValueBool()
+	adapter.Type = plan.Type.ValueString()
+	adapter.DatabaseType = plan.DatabaseType.ValueString()
+	adapter.Host = plan.Host.ValueString()
+	adapter.Port = int(plan.Port.ValueInt64())
+	adapter.User = plan.User.ValueString()
+	adapter.Password = plan.Password.ValueString()
+	adapter.Database = plan.Database.ValueString()
+	adapter.Table = plan.Table.ValueString()
 }
 
 func (r *AdapterResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -190,7 +191,8 @@ func (r *AdapterResource) Create(ctx context.Context, req resource.CreateRequest
 		createdTime = time.Now().UTC().Format(time.RFC3339)
 	}
 
-	adapter := adapterPlanToSDK(plan, createdTime)
+	adapter := &casdoorsdk.Adapter{}
+	adapterPlanToSDK(adapter, plan, createdTime)
 
 	ok, err := r.client.AddAdapter(adapter)
 	if sdkError(&resp.Diagnostics, ok, err, fmt.Sprintf("creating adapter %q", plan.Name.ValueString())) {
@@ -262,7 +264,24 @@ func (r *AdapterResource) Update(ctx context.Context, req resource.UpdateRequest
 		return
 	}
 
-	adapter := adapterPlanToSDK(plan, plan.CreatedTime.ValueString())
+	id := plan.Owner.ValueString() + "/" + plan.Name.ValueString()
+	adapter, err := r.client.GetAdapter(id)
+	if err != nil {
+		resp.Diagnostics.AddError(
+			"Error Reading Adapter",
+			fmt.Sprintf("Could not read adapter %q before update: %s", id, err),
+		)
+		return
+	}
+	if adapter == nil {
+		resp.Diagnostics.AddError(
+			"Error Reading Adapter",
+			fmt.Sprintf("Adapter %q not found before update", id),
+		)
+		return
+	}
+
+	adapterPlanToSDK(adapter, plan, plan.CreatedTime.ValueString())
 
 	ok, err := r.client.UpdateAdapter(adapter)
 	if sdkError(&resp.Diagnostics, ok, err, fmt.Sprintf("updating adapter %q", plan.Name.ValueString())) {

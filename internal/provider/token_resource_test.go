@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/casdoor/casdoor-go-sdk/casdoorsdk"
 	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 )
@@ -71,6 +72,26 @@ func TestAccTokenResource_import(t *testing.T) {
 			},
 		},
 	})
+}
+
+// TestAccTokenResource_preservesUnmanagedFields guards against Update
+// resetting fields the provider does not manage.
+func TestAccTokenResource_preservesUnmanagedFields(t *testing.T) {
+	config := setupTestConfig(t)
+	rName := "tf-test-" + acctest.RandStringFromCharSet(8, acctest.CharSetAlphaNum)
+
+	testAccPreservesUnmanagedField(
+		t, config,
+		testAccTokenResourceConfig(config, rName, "read", 7200),
+		testAccTokenResourceConfig(config, rName, "write", 7200),
+		unmanagedField[casdoorsdk.Token]{
+			id:     "admin/" + rName,
+			get:    (*casdoorsdk.Client).GetToken,
+			update: (*casdoorsdk.Client).UpdateToken,
+			set:    func(tok *casdoorsdk.Token) { tok.GrantType = "client_credentials" },
+			kept:   func(tok *casdoorsdk.Token) bool { return tok.GrantType == "client_credentials" },
+		},
+	)
 }
 
 func testAccTokenResourceConfig(config CasdoorTestConfig, name, scope string, expiresIn int) string {

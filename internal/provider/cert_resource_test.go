@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/casdoor/casdoor-go-sdk/casdoorsdk"
 	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 )
@@ -91,6 +92,26 @@ QJBAfj3o96Gv3MR0Iqx3MD0QNKLHnGGPJk4yB0dJbEMC7xLzL2D5SZ1A0oRqx3
 IhAO9dPKGv3MR0Iqx3MD0QNKLHZ3LzCIDAK7o96SZ1A0oRqx3MD0QNKLHZ3LzL
 IgEAl87TqD0nH9DFz3BRsF3KxJJvQBXW5z0MF3VqB8JGRp0=
 -----END RSA PRIVATE KEY-----`
+
+// TestAccCertResource_preservesUnmanagedFields guards against Update
+// resetting fields the provider does not manage.
+func TestAccCertResource_preservesUnmanagedFields(t *testing.T) {
+	config := setupTestConfig(t)
+	rName := "tf-test-" + acctest.RandStringFromCharSet(8, acctest.CharSetAlphaNum)
+
+	testAccPreservesUnmanagedField(
+		t, config,
+		testAccCertResourceConfig(rName, "Test Cert"),
+		testAccCertResourceConfig(rName, "Updated Cert"),
+		unmanagedField[casdoorsdk.Cert]{
+			id:     "admin/" + rName,
+			get:    (*casdoorsdk.Client).GetCert,
+			update: (*casdoorsdk.Client).UpdateCert,
+			set:    func(c *casdoorsdk.Cert) { c.Account = "acme@example.com" },
+			kept:   func(c *casdoorsdk.Cert) bool { return c.Account == "acme@example.com" },
+		},
+	)
+}
 
 func testAccCertResourceConfig(name, displayName string) string {
 	return fmt.Sprintf(`

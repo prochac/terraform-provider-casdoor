@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/casdoor/casdoor-go-sdk/casdoorsdk"
 	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 )
@@ -98,6 +99,26 @@ func TestAccLdapResource_import(t *testing.T) {
 			},
 		},
 	})
+}
+
+// TestAccLdapResource_preservesUnmanagedFields guards against Update
+// resetting fields the provider does not manage.
+func TestAccLdapResource_preservesUnmanagedFields(t *testing.T) {
+	config := setupTestConfig(t)
+	rName := "tf-test-" + acctest.RandStringFromCharSet(8, acctest.CharSetAlphaNum)
+
+	testAccPreservesUnmanagedField(
+		t, config,
+		testAccLdapResourceConfig(rName, "Test LDAP Server"),
+		testAccLdapResourceConfig(rName, "Updated LDAP Server"),
+		unmanagedField[casdoorsdk.Ldap]{
+			id:     "built-in/" + rName,
+			get:    (*casdoorsdk.Client).GetLdap,
+			update: (*casdoorsdk.Client).UpdateLdap,
+			set:    func(l *casdoorsdk.Ldap) { l.EnableGroups = true },
+			kept:   func(l *casdoorsdk.Ldap) bool { return l.EnableGroups },
+		},
+	)
 }
 
 func testAccLdapResourceConfig(id, serverName string) string {

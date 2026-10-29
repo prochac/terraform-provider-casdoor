@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/casdoor/casdoor-go-sdk/casdoorsdk"
 	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 )
@@ -67,6 +68,26 @@ func TestAccIdpResource_import(t *testing.T) {
 			},
 		},
 	})
+}
+
+// TestAccIdpResource_preservesUnmanagedFields guards against Update
+// resetting fields the provider does not manage.
+func TestAccIdpResource_preservesUnmanagedFields(t *testing.T) {
+	config := setupTestConfig(t)
+	rName := "tf-test-" + acctest.RandStringFromCharSet(8, acctest.CharSetAlphaNum)
+
+	testAccPreservesUnmanagedField(
+		t, config,
+		testAccIdpResourceConfig(rName, "Test Provider"),
+		testAccIdpResourceConfig(rName, "Updated Provider"),
+		unmanagedField[casdoorsdk.Provider]{
+			id:     "built-in/" + rName,
+			get:    (*casdoorsdk.Client).GetProvider,
+			update: (*casdoorsdk.Client).UpdateProvider,
+			set:    func(p *casdoorsdk.Provider) { p.CustomLogoutUrl = "https://example.com/logout" },
+			kept:   func(p *casdoorsdk.Provider) bool { return p.CustomLogoutUrl == "https://example.com/logout" },
+		},
+	)
 }
 
 func testAccIdpResourceConfig(name, displayName string) string {

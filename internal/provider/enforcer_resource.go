@@ -139,7 +139,10 @@ func (r *EnforcerResource) Configure(_ context.Context, req resource.ConfigureRe
 	r.client = client
 }
 
-func enforcerPlanToSDK(ctx context.Context, plan EnforcerResourceModel, createdTime, updatedTime string) (*casdoorsdk.Enforcer, diag.Diagnostics) {
+// enforcerPlanToSDK applies an EnforcerResourceModel onto enforcer, leaving
+// fields the provider does not manage untouched. Update passes the enforcer
+// fetched from the server, because Casdoor overwrites every column on update.
+func enforcerPlanToSDK(ctx context.Context, enforcer *casdoorsdk.Enforcer, plan EnforcerResourceModel, createdTime, updatedTime string) diag.Diagnostics {
 	var diags diag.Diagnostics
 
 	var modelCfg map[string]string
@@ -147,21 +150,21 @@ func enforcerPlanToSDK(ctx context.Context, plan EnforcerResourceModel, createdT
 		modelCfg = make(map[string]string)
 		diags.Append(plan.ModelCfg.ElementsAs(ctx, &modelCfg, false)...)
 		if diags.HasError() {
-			return nil, diags
+			return diags
 		}
 	}
 
-	return &casdoorsdk.Enforcer{
-		Owner:       plan.Owner.ValueString(),
-		Name:        plan.Name.ValueString(),
-		CreatedTime: createdTime,
-		UpdatedTime: updatedTime,
-		DisplayName: plan.DisplayName.ValueString(),
-		Description: plan.Description.ValueString(),
-		Model:       plan.Model.ValueString(),
-		Adapter:     plan.Adapter.ValueString(),
-		ModelCfg:    modelCfg,
-	}, diags
+	enforcer.Owner = plan.Owner.ValueString()
+	enforcer.Name = plan.Name.ValueString()
+	enforcer.CreatedTime = createdTime
+	enforcer.UpdatedTime = updatedTime
+	enforcer.DisplayName = plan.DisplayName.ValueString()
+	enforcer.Description = plan.Description.ValueString()
+	enforcer.Model = plan.Model.ValueString()
+	enforcer.Adapter = plan.Adapter.ValueString()
+	enforcer.ModelCfg = modelCfg
+
+	return diags
 }
 
 func (r *EnforcerResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -177,7 +180,8 @@ func (r *EnforcerResource) Create(ctx context.Context, req resource.CreateReques
 		createdTime = time.Now().UTC().Format(time.RFC3339)
 	}
 
-	enforcer, diags := enforcerPlanToSDK(ctx, plan, createdTime, "")
+	enforcer := &casdoorsdk.Enforcer{}
+	diags := enforcerPlanToSDK(ctx, enforcer, plan, createdTime, "")
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -276,7 +280,24 @@ func (r *EnforcerResource) Update(ctx context.Context, req resource.UpdateReques
 		return
 	}
 
-	enforcer, diags := enforcerPlanToSDK(ctx, plan, plan.CreatedTime.ValueString(), plan.UpdatedTime.ValueString())
+	id := plan.Owner.ValueString() + "/" + plan.Name.ValueString()
+	enforcer, err := r.client.GetEnforcer(id)
+	if err != nil {
+		resp.Diagnostics.AddError(
+			"Error Reading Enforcer",
+			fmt.Sprintf("Could not read enforcer %q before update: %s", id, err),
+		)
+		return
+	}
+	if enforcer == nil {
+		resp.Diagnostics.AddError(
+			"Error Reading Enforcer",
+			fmt.Sprintf("Enforcer %q not found before update", id),
+		)
+		return
+	}
+
+	diags := enforcerPlanToSDK(ctx, enforcer, plan, plan.CreatedTime.ValueString(), plan.UpdatedTime.ValueString())
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return

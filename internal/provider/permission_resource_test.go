@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/casdoor/casdoor-go-sdk/casdoorsdk"
 	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 )
@@ -63,6 +64,26 @@ func TestAccPermissionResource_import(t *testing.T) {
 			},
 		},
 	})
+}
+
+// TestAccPermissionResource_preservesUnmanagedFields guards against Update
+// resetting fields the provider does not manage.
+func TestAccPermissionResource_preservesUnmanagedFields(t *testing.T) {
+	config := setupTestConfig(t)
+	rName := "tf-test-" + acctest.RandStringFromCharSet(8, acctest.CharSetAlphaNum)
+
+	testAccPreservesUnmanagedField(
+		t, config,
+		testAccPermissionResourceConfig(rName, "Test Permission"),
+		testAccPermissionResourceConfig(rName, "Updated Permission"),
+		unmanagedField[casdoorsdk.Permission]{
+			id:     "built-in/" + rName,
+			get:    (*casdoorsdk.Client).GetPermission,
+			update: (*casdoorsdk.Client).UpdatePermission,
+			set:    func(p *casdoorsdk.Permission) { p.ExpireTime = "2099-01-01T00:00:00Z" },
+			kept:   func(p *casdoorsdk.Permission) bool { return p.ExpireTime == "2099-01-01T00:00:00Z" },
+		},
+	)
 }
 
 func testAccPermissionResourceConfig(name, displayName string) string {

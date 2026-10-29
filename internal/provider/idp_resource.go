@@ -394,7 +394,10 @@ func (r *IdpResource) Configure(_ context.Context, req resource.ConfigureRequest
 	r.client = client
 }
 
-func idpPlanToSDK(ctx context.Context, plan IdpResourceModel, createdTime string) (*casdoorsdk.Provider, diag.Diagnostics) {
+// idpPlanToSDK applies an IdpResourceModel onto provider, leaving fields the
+// provider does not manage untouched. Update passes the provider fetched from
+// the server, because Casdoor overwrites every column on update.
+func idpPlanToSDK(ctx context.Context, provider *casdoorsdk.Provider, plan IdpResourceModel, createdTime string) diag.Diagnostics {
 	var diags diag.Diagnostics
 
 	var userMapping map[string]string
@@ -402,7 +405,7 @@ func idpPlanToSDK(ctx context.Context, plan IdpResourceModel, createdTime string
 		userMapping = make(map[string]string)
 		diags.Append(plan.UserMapping.ElementsAs(ctx, &userMapping, false)...)
 		if diags.HasError() {
-			return nil, diags
+			return diags
 		}
 	}
 
@@ -411,58 +414,57 @@ func idpPlanToSDK(ctx context.Context, plan IdpResourceModel, createdTime string
 		httpHeaders = make(map[string]string)
 		diags.Append(plan.HttpHeaders.ElementsAs(ctx, &httpHeaders, false)...)
 		if diags.HasError() {
-			return nil, diags
+			return diags
 		}
 	}
 
-	return &casdoorsdk.Provider{
-		Owner:                  plan.Owner.ValueString(),
-		Name:                   plan.Name.ValueString(),
-		CreatedTime:            createdTime,
-		DisplayName:            plan.DisplayName.ValueString(),
-		Category:               plan.Category.ValueString(),
-		Type:                   plan.Type.ValueString(),
-		SubType:                plan.SubType.ValueString(),
-		Method:                 plan.Method.ValueString(),
-		ClientId:               plan.ClientID.ValueString(),
-		ClientSecret:           plan.ClientSecret.ValueString(),
-		ClientId2:              plan.ClientID2.ValueString(),
-		ClientSecret2:          plan.ClientSecret2.ValueString(),
-		Cert:                   plan.Cert.ValueString(),
-		CustomAuthUrl:          plan.CustomAuthURL.ValueString(),
-		CustomTokenUrl:         plan.CustomTokenURL.ValueString(),
-		CustomUserInfoUrl:      plan.CustomUserInfoURL.ValueString(),
-		CustomLogo:             plan.CustomLogo.ValueString(),
-		Scopes:                 plan.Scopes.ValueString(),
-		UserMapping:            userMapping,
-		Host:                   plan.Host.ValueString(),
-		Port:                   int(plan.Port.ValueInt64()),
-		DisableSsl:             plan.DisableSSL.ValueBool(),
-		Title:                  plan.Title.ValueString(),
-		Content:                plan.Content.ValueString(),
-		Receiver:               plan.Receiver.ValueString(),
-		RegionId:               plan.RegionID.ValueString(),
-		SignName:               plan.SignName.ValueString(),
-		TemplateCode:           plan.TemplateCode.ValueString(),
-		AppId:                  plan.AppID.ValueString(),
-		Endpoint:               plan.Endpoint.ValueString(),
-		IntranetEndpoint:       plan.IntranetEndpoint.ValueString(),
-		Domain:                 plan.Domain.ValueString(),
-		Bucket:                 plan.Bucket.ValueString(),
-		PathPrefix:             plan.PathPrefix.ValueString(),
-		Metadata:               plan.Metadata.ValueString(),
-		IdP:                    plan.IdP.ValueString(),
-		IssuerUrl:              plan.IssuerURL.ValueString(),
-		EnableSignAuthnRequest: plan.EnableSignAuthnRequest.ValueBool(),
-		ProviderUrl:            plan.ProviderURL.ValueString(),
-		HttpHeaders:            httpHeaders,
-		EmailRegex:             plan.EmailRegex.ValueString(),
-		EnableProxy:            plan.EnableProxy.ValueBool(),
-		EnablePkce:             plan.EnablePkce.ValueBool(),
-		SslMode:                plan.SslMode.ValueString(),
+	provider.Owner = plan.Owner.ValueString()
+	provider.Name = plan.Name.ValueString()
+	provider.CreatedTime = createdTime
+	provider.DisplayName = plan.DisplayName.ValueString()
+	provider.Category = plan.Category.ValueString()
+	provider.Type = plan.Type.ValueString()
+	provider.SubType = plan.SubType.ValueString()
+	provider.Method = plan.Method.ValueString()
+	provider.ClientId = plan.ClientID.ValueString()
+	provider.ClientSecret = plan.ClientSecret.ValueString()
+	provider.ClientId2 = plan.ClientID2.ValueString()
+	provider.ClientSecret2 = plan.ClientSecret2.ValueString()
+	provider.Cert = plan.Cert.ValueString()
+	provider.CustomAuthUrl = plan.CustomAuthURL.ValueString()
+	provider.CustomTokenUrl = plan.CustomTokenURL.ValueString()
+	provider.CustomUserInfoUrl = plan.CustomUserInfoURL.ValueString()
+	provider.CustomLogo = plan.CustomLogo.ValueString()
+	provider.Scopes = plan.Scopes.ValueString()
+	provider.UserMapping = userMapping
+	provider.Host = plan.Host.ValueString()
+	provider.Port = int(plan.Port.ValueInt64())
+	provider.DisableSsl = plan.DisableSSL.ValueBool()
+	provider.Title = plan.Title.ValueString()
+	provider.Content = plan.Content.ValueString()
+	provider.Receiver = plan.Receiver.ValueString()
+	provider.RegionId = plan.RegionID.ValueString()
+	provider.SignName = plan.SignName.ValueString()
+	provider.TemplateCode = plan.TemplateCode.ValueString()
+	provider.AppId = plan.AppID.ValueString()
+	provider.Endpoint = plan.Endpoint.ValueString()
+	provider.IntranetEndpoint = plan.IntranetEndpoint.ValueString()
+	provider.Domain = plan.Domain.ValueString()
+	provider.Bucket = plan.Bucket.ValueString()
+	provider.PathPrefix = plan.PathPrefix.ValueString()
+	provider.Metadata = plan.Metadata.ValueString()
+	provider.IdP = plan.IdP.ValueString()
+	provider.IssuerUrl = plan.IssuerURL.ValueString()
+	provider.EnableSignAuthnRequest = plan.EnableSignAuthnRequest.ValueBool()
+	provider.ProviderUrl = plan.ProviderURL.ValueString()
+	provider.HttpHeaders = httpHeaders
+	provider.EmailRegex = plan.EmailRegex.ValueString()
+	provider.EnableProxy = plan.EnableProxy.ValueBool()
+	provider.EnablePkce = plan.EnablePkce.ValueBool()
+	provider.SslMode = plan.SslMode.ValueString()
+	provider.RequireMessageAuthenticator = plan.RequireMessageAuthenticator.ValueBool()
 
-		RequireMessageAuthenticator: plan.RequireMessageAuthenticator.ValueBool(),
-	}, diags
+	return diags
 }
 
 func (r *IdpResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -478,7 +480,8 @@ func (r *IdpResource) Create(ctx context.Context, req resource.CreateRequest, re
 		createdTime = time.Now().UTC().Format(time.RFC3339)
 	}
 
-	provider, diags := idpPlanToSDK(ctx, plan, createdTime)
+	provider := &casdoorsdk.Provider{}
+	diags := idpPlanToSDK(ctx, provider, plan, createdTime)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -611,70 +614,26 @@ func (r *IdpResource) Update(ctx context.Context, req resource.UpdateRequest, re
 		return
 	}
 
-	var userMapping map[string]string
-	if !plan.UserMapping.IsNull() {
-		userMapping = make(map[string]string)
-		resp.Diagnostics.Append(plan.UserMapping.ElementsAs(ctx, &userMapping, false)...)
-		if resp.Diagnostics.HasError() {
-			return
-		}
+	id := plan.Owner.ValueString() + "/" + plan.Name.ValueString()
+	provider, err := r.client.GetProvider(id)
+	if err != nil {
+		resp.Diagnostics.AddError(
+			"Error Reading Provider",
+			fmt.Sprintf("Could not read provider %q before update: %s", id, err),
+		)
+		return
+	}
+	if provider == nil {
+		resp.Diagnostics.AddError(
+			"Error Reading Provider",
+			fmt.Sprintf("Provider %q not found before update", id),
+		)
+		return
 	}
 
-	var httpHeaders map[string]string
-	if !plan.HttpHeaders.IsNull() {
-		httpHeaders = make(map[string]string)
-		resp.Diagnostics.Append(plan.HttpHeaders.ElementsAs(ctx, &httpHeaders, false)...)
-		if resp.Diagnostics.HasError() {
-			return
-		}
-	}
-
-	provider := &casdoorsdk.Provider{
-		Owner:                  plan.Owner.ValueString(),
-		Name:                   plan.Name.ValueString(),
-		DisplayName:            plan.DisplayName.ValueString(),
-		Category:               plan.Category.ValueString(),
-		Type:                   plan.Type.ValueString(),
-		SubType:                plan.SubType.ValueString(),
-		Method:                 plan.Method.ValueString(),
-		ClientId:               plan.ClientID.ValueString(),
-		ClientSecret:           plan.ClientSecret.ValueString(),
-		ClientId2:              plan.ClientID2.ValueString(),
-		ClientSecret2:          plan.ClientSecret2.ValueString(),
-		Cert:                   plan.Cert.ValueString(),
-		CustomAuthUrl:          plan.CustomAuthURL.ValueString(),
-		CustomTokenUrl:         plan.CustomTokenURL.ValueString(),
-		CustomUserInfoUrl:      plan.CustomUserInfoURL.ValueString(),
-		CustomLogo:             plan.CustomLogo.ValueString(),
-		Scopes:                 plan.Scopes.ValueString(),
-		UserMapping:            userMapping,
-		Host:                   plan.Host.ValueString(),
-		Port:                   int(plan.Port.ValueInt64()),
-		DisableSsl:             plan.DisableSSL.ValueBool(),
-		Title:                  plan.Title.ValueString(),
-		Content:                plan.Content.ValueString(),
-		Receiver:               plan.Receiver.ValueString(),
-		RegionId:               plan.RegionID.ValueString(),
-		SignName:               plan.SignName.ValueString(),
-		TemplateCode:           plan.TemplateCode.ValueString(),
-		AppId:                  plan.AppID.ValueString(),
-		Endpoint:               plan.Endpoint.ValueString(),
-		IntranetEndpoint:       plan.IntranetEndpoint.ValueString(),
-		Domain:                 plan.Domain.ValueString(),
-		Bucket:                 plan.Bucket.ValueString(),
-		PathPrefix:             plan.PathPrefix.ValueString(),
-		Metadata:               plan.Metadata.ValueString(),
-		IdP:                    plan.IdP.ValueString(),
-		IssuerUrl:              plan.IssuerURL.ValueString(),
-		EnableSignAuthnRequest: plan.EnableSignAuthnRequest.ValueBool(),
-		ProviderUrl:            plan.ProviderURL.ValueString(),
-		HttpHeaders:            httpHeaders,
-		EmailRegex:             plan.EmailRegex.ValueString(),
-		EnableProxy:            plan.EnableProxy.ValueBool(),
-		EnablePkce:             plan.EnablePkce.ValueBool(),
-		SslMode:                plan.SslMode.ValueString(),
-
-		RequireMessageAuthenticator: plan.RequireMessageAuthenticator.ValueBool(),
+	resp.Diagnostics.Append(idpPlanToSDK(ctx, provider, plan, plan.CreatedTime.ValueString())...)
+	if resp.Diagnostics.HasError() {
+		return
 	}
 
 	ok, err := r.client.UpdateProvider(provider)

@@ -1172,7 +1172,10 @@ func (r *UserResource) Configure(_ context.Context, req resource.ConfigureReques
 // createdTime and updatedTime are passed explicitly because Create and Update
 // handle them differently. internalID is the Casdoor-internal Id field
 // (populated only during Update).
-func userPlanToSDK(ctx context.Context, plan UserResourceModel, createdTime, updatedTime, internalID string) (*casdoorsdk.User, diag.Diagnostics) {
+// userPlanToSDK applies a UserResourceModel onto user, leaving fields the
+// provider does not manage untouched. Update passes the user fetched from the
+// server, because Casdoor overwrites every update-user column.
+func userPlanToSDK(ctx context.Context, user *casdoorsdk.User, plan UserResourceModel, createdTime, updatedTime, internalID string) diag.Diagnostics {
 	var diags diag.Diagnostics
 
 	groups, d := stringListToSDK(ctx, plan.Groups)
@@ -1296,97 +1299,94 @@ func userPlanToSDK(ctx context.Context, plan UserResourceModel, createdTime, upd
 	}
 
 	if diags.HasError() {
-		return nil, diags
+		return diags
 	}
 
-	user := &casdoorsdk.User{
-		Owner:                plan.Owner.ValueString(),
-		Name:                 plan.Name.ValueString(),
-		Id:                   internalID,
-		CreatedTime:          createdTime,
-		UpdatedTime:          updatedTime,
-		Type:                 plan.Type.ValueString(),
-		Password:             plan.Password.ValueString(),
-		PasswordType:         passwordTypeToSDK(plan.Password.ValueString(), plan.PasswordType),
-		DisplayName:          plan.DisplayName.ValueString(),
-		FirstName:            plan.FirstName.ValueString(),
-		LastName:             plan.LastName.ValueString(),
-		Avatar:               plan.Avatar.ValueString(),
-		Email:                plan.Email.ValueString(),
-		EmailVerified:        plan.EmailVerified.ValueBool(),
-		Phone:                plan.Phone.ValueString(),
-		CountryCode:          plan.CountryCode.ValueString(),
-		Region:               plan.Region.ValueString(),
-		Location:             plan.Location.ValueString(),
-		Affiliation:          plan.Affiliation.ValueString(),
-		Title:                plan.Title.ValueString(),
-		Homepage:             plan.Homepage.ValueString(),
-		Bio:                  plan.Bio.ValueString(),
-		Tag:                  plan.Tag.ValueString(),
-		Language:             plan.Language.ValueString(),
-		Gender:               plan.Gender.ValueString(),
-		Birthday:             plan.Birthday.ValueString(),
-		Education:            plan.Education.ValueString(),
-		Score:                int(plan.Score.ValueInt64()),
-		Karma:                int(plan.Karma.ValueInt64()),
-		Ranking:              int(plan.Ranking.ValueInt64()),
-		UidNumber:            int(plan.UidNumber.ValueInt64()),
-		IsAdmin:              plan.IsAdmin.ValueBool(),
-		IsForbidden:          plan.IsForbidden.ValueBool(),
-		IsDeleted:            plan.IsDeleted.ValueBool(),
-		SignupApplication:    plan.SignupApplication.ValueString(),
-		ExternalId:           plan.ExternalId.ValueString(),
-		AvatarType:           plan.AvatarType.ValueString(),
-		PermanentAvatar:      plan.PermanentAvatar.ValueString(),
-		Address:              address,
-		Addresses:            addresses,
-		IdCardType:           plan.IdCardType.ValueString(),
-		IdCard:               plan.IdCard.ValueString(),
-		RealName:             plan.RealName.ValueString(),
-		IsVerified:           plan.IsVerified.ValueBool(),
-		Balance:              plan.Balance.ValueFloat64(),
-		BalanceCredit:        plan.BalanceCredit.ValueFloat64(),
-		Currency:             plan.Currency.ValueString(),
-		BalanceCurrency:      plan.BalanceCurrency.ValueString(),
-		RegisterType:         plan.RegisterType.ValueString(),
-		RegisterSource:       plan.RegisterSource.ValueString(),
-		AccessToken:          plan.AccessToken.ValueString(),
-		OriginalToken:        plan.OriginalToken.ValueString(),
-		OriginalRefreshToken: plan.OriginalRefreshToken.ValueString(),
-		Invitation:           plan.Invitation.ValueString(),
-		InvitationCode:       plan.InvitationCode.ValueString(),
-		Ldap:                 plan.Ldap.ValueString(),
-		Properties:           properties,
-		NeedUpdatePassword:   plan.NeedUpdatePassword.ValueBool(),
-		PreferredMfaType:     plan.PreferredMfaType.ValueString(),
-		RecoveryCodes:        recoveryCodes,
-		TotpSecret:           plan.TotpSecret.ValueString(),
-		MfaPhoneEnabled:      plan.MfaPhoneEnabled.ValueBool(),
-		MfaEmailEnabled:      plan.MfaEmailEnabled.ValueBool(),
-		MfaRadiusEnabled:     plan.MfaRadiusEnabled.ValueBool(),
-		MfaRadiusUsername:    plan.MfaRadiusUsername.ValueString(),
-		MfaRadiusProvider:    plan.MfaRadiusProvider.ValueString(),
-		MfaPushEnabled:       plan.MfaPushEnabled.ValueBool(),
-		MfaPushReceiver:      plan.MfaPushReceiver.ValueString(),
-		MfaPushProvider:      plan.MfaPushProvider.ValueString(),
-		MfaRememberDeadline:  plan.MfaRememberDeadline.ValueString(),
-		IpWhitelist:          plan.IpWhitelist.ValueString(),
-		ManagedAccounts:      managedAccounts,
-		MfaAccounts:          mfaAccounts,
-		MfaItems:             mfaItems,
-		FaceIds:              faceIds,
-		Cart:                 cart,
-		Groups:               groups,
-	}
+	user.Owner = plan.Owner.ValueString()
+	user.Name = plan.Name.ValueString()
+	user.Id = internalID
+	user.CreatedTime = createdTime
+	user.UpdatedTime = updatedTime
+	user.Type = plan.Type.ValueString()
+	user.Password = plan.Password.ValueString()
+	user.PasswordType = passwordTypeToSDK(plan.Password.ValueString(), plan.PasswordType)
+	user.DisplayName = plan.DisplayName.ValueString()
+	user.FirstName = plan.FirstName.ValueString()
+	user.LastName = plan.LastName.ValueString()
+	user.Avatar = plan.Avatar.ValueString()
+	user.Email = plan.Email.ValueString()
+	user.EmailVerified = plan.EmailVerified.ValueBool()
+	user.Phone = plan.Phone.ValueString()
+	user.CountryCode = plan.CountryCode.ValueString()
+	user.Region = plan.Region.ValueString()
+	user.Location = plan.Location.ValueString()
+	user.Affiliation = plan.Affiliation.ValueString()
+	user.Title = plan.Title.ValueString()
+	user.Homepage = plan.Homepage.ValueString()
+	user.Bio = plan.Bio.ValueString()
+	user.Tag = plan.Tag.ValueString()
+	user.Language = plan.Language.ValueString()
+	user.Gender = plan.Gender.ValueString()
+	user.Birthday = plan.Birthday.ValueString()
+	user.Education = plan.Education.ValueString()
+	user.Score = int(plan.Score.ValueInt64())
+	user.Karma = int(plan.Karma.ValueInt64())
+	user.Ranking = int(plan.Ranking.ValueInt64())
+	user.UidNumber = int(plan.UidNumber.ValueInt64())
+	user.IsAdmin = plan.IsAdmin.ValueBool()
+	user.IsForbidden = plan.IsForbidden.ValueBool()
+	user.IsDeleted = plan.IsDeleted.ValueBool()
+	user.SignupApplication = plan.SignupApplication.ValueString()
+	user.ExternalId = plan.ExternalId.ValueString()
+	user.AvatarType = plan.AvatarType.ValueString()
+	user.PermanentAvatar = plan.PermanentAvatar.ValueString()
+	user.Address = address
+	user.Addresses = addresses
+	user.IdCardType = plan.IdCardType.ValueString()
+	user.IdCard = plan.IdCard.ValueString()
+	user.RealName = plan.RealName.ValueString()
+	user.IsVerified = plan.IsVerified.ValueBool()
+	user.Balance = plan.Balance.ValueFloat64()
+	user.BalanceCredit = plan.BalanceCredit.ValueFloat64()
+	user.Currency = plan.Currency.ValueString()
+	user.BalanceCurrency = plan.BalanceCurrency.ValueString()
+	user.RegisterType = plan.RegisterType.ValueString()
+	user.RegisterSource = plan.RegisterSource.ValueString()
+	user.AccessToken = plan.AccessToken.ValueString()
+	user.OriginalToken = plan.OriginalToken.ValueString()
+	user.OriginalRefreshToken = plan.OriginalRefreshToken.ValueString()
+	user.Invitation = plan.Invitation.ValueString()
+	user.InvitationCode = plan.InvitationCode.ValueString()
+	user.Ldap = plan.Ldap.ValueString()
+	user.Properties = properties
+	user.NeedUpdatePassword = plan.NeedUpdatePassword.ValueBool()
+	user.PreferredMfaType = plan.PreferredMfaType.ValueString()
+	user.RecoveryCodes = recoveryCodes
+	user.TotpSecret = plan.TotpSecret.ValueString()
+	user.MfaPhoneEnabled = plan.MfaPhoneEnabled.ValueBool()
+	user.MfaEmailEnabled = plan.MfaEmailEnabled.ValueBool()
+	user.MfaRadiusEnabled = plan.MfaRadiusEnabled.ValueBool()
+	user.MfaRadiusUsername = plan.MfaRadiusUsername.ValueString()
+	user.MfaRadiusProvider = plan.MfaRadiusProvider.ValueString()
+	user.MfaPushEnabled = plan.MfaPushEnabled.ValueBool()
+	user.MfaPushReceiver = plan.MfaPushReceiver.ValueString()
+	user.MfaPushProvider = plan.MfaPushProvider.ValueString()
+	user.MfaRememberDeadline = plan.MfaRememberDeadline.ValueString()
+	user.IpWhitelist = plan.IpWhitelist.ValueString()
+	user.ManagedAccounts = managedAccounts
+	user.MfaAccounts = mfaAccounts
+	user.MfaItems = mfaItems
+	user.FaceIds = faceIds
+	user.Cart = cart
+	user.Groups = groups
 
-	// Set social login fields on the SDK struct.
+	// Set social login fields on the SDK struct. The map is authoritative, so
+	// a provider missing from it is cleared.
 	for _, f := range socialLoginFields {
-		if v, ok := socialLogins[f.Key]; ok {
-			f.Set(user, v)
-		}
+		f.Set(user, socialLogins[f.Key])
 	}
 
-	return user, diags
+	return diags
 }
 
 func (r *UserResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -1402,7 +1402,8 @@ func (r *UserResource) Create(ctx context.Context, req resource.CreateRequest, r
 		createdTime = time.Now().UTC().Format(time.RFC3339)
 	}
 
-	user, diags := userPlanToSDK(ctx, plan, createdTime, createdTime, "")
+	user := &casdoorsdk.User{}
+	diags := userPlanToSDK(ctx, user, plan, createdTime, createdTime, "")
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -1820,134 +1821,6 @@ func (r *UserResource) Update(ctx context.Context, req resource.UpdateRequest, r
 		return
 	}
 
-	groups := make([]string, 0)
-	if !plan.Groups.IsNull() && !plan.Groups.IsUnknown() {
-		resp.Diagnostics.Append(plan.Groups.ElementsAs(ctx, &groups, false)...)
-	}
-	address := make([]string, 0)
-	if !plan.Address.IsNull() && !plan.Address.IsUnknown() {
-		resp.Diagnostics.Append(plan.Address.ElementsAs(ctx, &address, false)...)
-	}
-	recoveryCodes := make([]string, 0)
-	if !plan.RecoveryCodes.IsNull() && !plan.RecoveryCodes.IsUnknown() {
-		resp.Diagnostics.Append(plan.RecoveryCodes.ElementsAs(ctx, &recoveryCodes, false)...)
-	}
-	var properties map[string]string
-	if !plan.Properties.IsNull() && !plan.Properties.IsUnknown() {
-		properties = make(map[string]string)
-		resp.Diagnostics.Append(plan.Properties.ElementsAs(ctx, &properties, false)...)
-	}
-	var socialLogins map[string]string
-	if !plan.SocialLogins.IsNull() && !plan.SocialLogins.IsUnknown() {
-		socialLogins = make(map[string]string)
-		resp.Diagnostics.Append(plan.SocialLogins.ElementsAs(ctx, &socialLogins, false)...)
-	}
-
-	// Extract nested list: addresses
-	addresses := make([]*casdoorsdk.Address, 0)
-	if !plan.Addresses.IsNull() && !plan.Addresses.IsUnknown() {
-		var models []AddressModel
-		resp.Diagnostics.Append(plan.Addresses.ElementsAs(ctx, &models, false)...)
-		for _, m := range models {
-			addresses = append(addresses, &casdoorsdk.Address{
-				Tag:     m.Tag.ValueString(),
-				Line1:   m.Line1.ValueString(),
-				Line2:   m.Line2.ValueString(),
-				City:    m.City.ValueString(),
-				State:   m.State.ValueString(),
-				ZipCode: m.ZipCode.ValueString(),
-				Region:  m.Region.ValueString(),
-			})
-		}
-	}
-
-	// Extract nested list: managed_accounts
-	managedAccounts := make([]casdoorsdk.ManagedAccount, 0)
-	if !plan.ManagedAccounts.IsNull() && !plan.ManagedAccounts.IsUnknown() {
-		var models []ManagedAccountModel
-		resp.Diagnostics.Append(plan.ManagedAccounts.ElementsAs(ctx, &models, false)...)
-		for _, m := range models {
-			managedAccounts = append(managedAccounts, casdoorsdk.ManagedAccount{
-				Application: m.Application.ValueString(),
-				Username:    m.Username.ValueString(),
-				Password:    m.Password.ValueString(),
-				SigninUrl:   m.SigninUrl.ValueString(),
-			})
-		}
-	}
-
-	// Extract nested list: mfa_accounts
-	mfaAccounts := make([]casdoorsdk.MfaAccount, 0)
-	if !plan.MfaAccounts.IsNull() && !plan.MfaAccounts.IsUnknown() {
-		var models []MfaAccountModel
-		resp.Diagnostics.Append(plan.MfaAccounts.ElementsAs(ctx, &models, false)...)
-		for _, m := range models {
-			mfaAccounts = append(mfaAccounts, casdoorsdk.MfaAccount{
-				AccountName: m.AccountName.ValueString(),
-				Issuer:      m.Issuer.ValueString(),
-				SecretKey:   m.SecretKey.ValueString(),
-				Origin:      m.Origin.ValueString(),
-			})
-		}
-	}
-
-	// Extract nested list: mfa_items
-	mfaItems := make([]*casdoorsdk.MfaItem, 0)
-	if !plan.MfaItems.IsNull() && !plan.MfaItems.IsUnknown() {
-		var models []MfaItemModel
-		resp.Diagnostics.Append(plan.MfaItems.ElementsAs(ctx, &models, false)...)
-		for _, m := range models {
-			mfaItems = append(mfaItems, &casdoorsdk.MfaItem{
-				Name: m.Name.ValueString(),
-				Rule: m.Rule.ValueString(),
-			})
-		}
-	}
-
-	// Extract nested list: face_ids
-	faceIds := make([]*casdoorsdk.FaceId, 0)
-	if !plan.FaceIds.IsNull() && !plan.FaceIds.IsUnknown() {
-		var models []FaceIdModel
-		resp.Diagnostics.Append(plan.FaceIds.ElementsAs(ctx, &models, false)...)
-		for _, m := range models {
-			var faceIdData []float64
-			if !m.FaceIdData.IsNull() && !m.FaceIdData.IsUnknown() {
-				resp.Diagnostics.Append(m.FaceIdData.ElementsAs(ctx, &faceIdData, false)...)
-			}
-			faceIds = append(faceIds, &casdoorsdk.FaceId{
-				Name:       m.Name.ValueString(),
-				FaceIdData: faceIdData,
-				ImageUrl:   m.ImageUrl.ValueString(),
-			})
-		}
-	}
-
-	// Extract nested list: cart
-	cart := make([]casdoorsdk.ProductInfo, 0)
-	if !plan.Cart.IsNull() && !plan.Cart.IsUnknown() {
-		var models []ProductInfoModel
-		resp.Diagnostics.Append(plan.Cart.ElementsAs(ctx, &models, false)...)
-		for _, m := range models {
-			cart = append(cart, casdoorsdk.ProductInfo{
-				Owner:       m.Owner.ValueString(),
-				Name:        m.Name.ValueString(),
-				DisplayName: m.DisplayName.ValueString(),
-				Image:       m.Image.ValueString(),
-				Detail:      m.Detail.ValueString(),
-				Price:       m.Price.ValueFloat64(),
-				Currency:    m.Currency.ValueString(),
-				IsRecharge:  m.IsRecharge.ValueBool(),
-				Quantity:    int(m.Quantity.ValueInt64()),
-				PricingName: m.PricingName.ValueString(),
-				PlanName:    m.PlanName.ValueString(),
-			})
-		}
-	}
-
-	if resp.Diagnostics.HasError() {
-		return
-	}
-
 	// update-user leaves the password untouched before Casdoor 4.x and, since
 	// 4.18.0, rejects the current one, so a changed password is set on its own
 	// before the update. Removing password from the configuration keeps it.
@@ -1957,108 +1830,32 @@ func (r *UserResource) Update(ctx context.Context, req resource.UpdateRequest, r
 		}
 	}
 
-	// Read the existing user to preserve the Casdoor-internal Id field,
-	// which is immutable and must not change during updates.
-	existingUser, err := r.client.GetUser(plan.Owner.ValueString() + "/" + plan.Name.ValueString())
+	id := plan.Owner.ValueString() + "/" + plan.Name.ValueString()
+	user, err := r.client.GetUser(id)
 	if err != nil {
 		resp.Diagnostics.AddError(
 			"Error Reading User Before Update",
-			fmt.Sprintf("Could not read user %q before update: %s", plan.Name.ValueString(), err),
+			fmt.Sprintf("Could not read user %q before update: %s", id, err),
+		)
+		return
+	}
+	if user == nil {
+		resp.Diagnostics.AddError(
+			"Error Reading User Before Update",
+			fmt.Sprintf("User %q not found before update", id),
 		)
 		return
 	}
 
-	// last_change_password_time is an update-user column, so it is sent as is.
-	var internalID, lastChangePasswordTime string
-	if existingUser != nil {
-		internalID = existingUser.Id
-		lastChangePasswordTime = existingUser.LastChangePasswordTime
+	// The password is set on its own above, so update-user gets neither it
+	// nor its type. The internal Id is immutable and kept as Casdoor has it.
+	passwordType := user.PasswordType
+	resp.Diagnostics.Append(userPlanToSDK(ctx, user, plan, plan.CreatedTime.ValueString(), user.UpdatedTime, user.Id)...)
+	if resp.Diagnostics.HasError() {
+		return
 	}
-
-	user := &casdoorsdk.User{
-		Owner:                  plan.Owner.ValueString(),
-		Name:                   plan.Name.ValueString(),
-		Id:                     internalID,
-		Type:                   plan.Type.ValueString(),
-		DisplayName:            plan.DisplayName.ValueString(),
-		FirstName:              plan.FirstName.ValueString(),
-		LastName:               plan.LastName.ValueString(),
-		Avatar:                 plan.Avatar.ValueString(),
-		Email:                  plan.Email.ValueString(),
-		EmailVerified:          plan.EmailVerified.ValueBool(),
-		Phone:                  plan.Phone.ValueString(),
-		CountryCode:            plan.CountryCode.ValueString(),
-		Region:                 plan.Region.ValueString(),
-		Location:               plan.Location.ValueString(),
-		Affiliation:            plan.Affiliation.ValueString(),
-		Title:                  plan.Title.ValueString(),
-		Homepage:               plan.Homepage.ValueString(),
-		Bio:                    plan.Bio.ValueString(),
-		Tag:                    plan.Tag.ValueString(),
-		Language:               plan.Language.ValueString(),
-		Gender:                 plan.Gender.ValueString(),
-		Birthday:               plan.Birthday.ValueString(),
-		Education:              plan.Education.ValueString(),
-		Score:                  int(plan.Score.ValueInt64()),
-		Karma:                  int(plan.Karma.ValueInt64()),
-		Ranking:                int(plan.Ranking.ValueInt64()),
-		UidNumber:              int(plan.UidNumber.ValueInt64()),
-		IsAdmin:                plan.IsAdmin.ValueBool(),
-		IsForbidden:            plan.IsForbidden.ValueBool(),
-		IsDeleted:              plan.IsDeleted.ValueBool(),
-		SignupApplication:      plan.SignupApplication.ValueString(),
-		CreatedTime:            plan.CreatedTime.ValueString(),
-		ExternalId:             plan.ExternalId.ValueString(),
-		AvatarType:             plan.AvatarType.ValueString(),
-		PermanentAvatar:        plan.PermanentAvatar.ValueString(),
-		Address:                address,
-		Addresses:              addresses,
-		IdCardType:             plan.IdCardType.ValueString(),
-		IdCard:                 plan.IdCard.ValueString(),
-		RealName:               plan.RealName.ValueString(),
-		IsVerified:             plan.IsVerified.ValueBool(),
-		Balance:                plan.Balance.ValueFloat64(),
-		BalanceCredit:          plan.BalanceCredit.ValueFloat64(),
-		Currency:               plan.Currency.ValueString(),
-		BalanceCurrency:        plan.BalanceCurrency.ValueString(),
-		RegisterType:           plan.RegisterType.ValueString(),
-		RegisterSource:         plan.RegisterSource.ValueString(),
-		AccessToken:            plan.AccessToken.ValueString(),
-		OriginalToken:          plan.OriginalToken.ValueString(),
-		OriginalRefreshToken:   plan.OriginalRefreshToken.ValueString(),
-		Invitation:             plan.Invitation.ValueString(),
-		InvitationCode:         plan.InvitationCode.ValueString(),
-		Ldap:                   plan.Ldap.ValueString(),
-		Properties:             properties,
-		NeedUpdatePassword:     plan.NeedUpdatePassword.ValueBool(),
-		LastChangePasswordTime: lastChangePasswordTime,
-		PreferredMfaType:       plan.PreferredMfaType.ValueString(),
-		RecoveryCodes:          recoveryCodes,
-		TotpSecret:             plan.TotpSecret.ValueString(),
-		MfaPhoneEnabled:        plan.MfaPhoneEnabled.ValueBool(),
-		MfaEmailEnabled:        plan.MfaEmailEnabled.ValueBool(),
-		MfaRadiusEnabled:       plan.MfaRadiusEnabled.ValueBool(),
-		MfaRadiusUsername:      plan.MfaRadiusUsername.ValueString(),
-		MfaRadiusProvider:      plan.MfaRadiusProvider.ValueString(),
-		MfaPushEnabled:         plan.MfaPushEnabled.ValueBool(),
-		MfaPushReceiver:        plan.MfaPushReceiver.ValueString(),
-		MfaPushProvider:        plan.MfaPushProvider.ValueString(),
-		MfaRememberDeadline:    plan.MfaRememberDeadline.ValueString(),
-		IpWhitelist:            plan.IpWhitelist.ValueString(),
-		ManagedAccounts:        managedAccounts,
-		MfaAccounts:            mfaAccounts,
-		MfaItems:               mfaItems,
-		FaceIds:                faceIds,
-		Cart:                   cart,
-		Groups:                 groups,
-	}
-
-	// Set social login fields on the SDK struct.
-	for _, f := range socialLoginFields {
-		if v, ok := socialLogins[f.Key]; ok {
-			f.Set(user, v)
-		}
-	}
+	user.Password = ""
+	user.PasswordType = passwordType
 
 	ok, err := r.client.UpdateUser(user)
 	if sdkError(&resp.Diagnostics, ok, err, fmt.Sprintf("updating user %q", plan.Name.ValueString())) {
@@ -2089,34 +1886,34 @@ func (r *UserResource) Update(ctx context.Context, req resource.UpdateRequest, r
 		}
 	}
 
-	if len(groups) == 0 {
+	if len(user.Groups) == 0 {
 		plan.Groups = types.ListNull(types.StringType)
 	}
-	if len(address) == 0 {
+	if len(user.Address) == 0 {
 		plan.Address = types.ListNull(types.StringType)
 	}
-	if len(recoveryCodes) == 0 {
+	if len(user.RecoveryCodes) == 0 {
 		plan.RecoveryCodes = types.ListNull(types.StringType)
 	}
-	if len(properties) == 0 {
+	if len(user.Properties) == 0 {
 		plan.Properties = types.MapValueMust(types.StringType, map[string]attr.Value{})
 	}
-	if len(addresses) == 0 {
+	if len(user.Addresses) == 0 {
 		plan.Addresses = types.ListNull(types.ObjectType{AttrTypes: AddressAttrTypes()})
 	}
-	if len(managedAccounts) == 0 {
+	if len(user.ManagedAccounts) == 0 {
 		plan.ManagedAccounts = types.ListNull(types.ObjectType{AttrTypes: ManagedAccountAttrTypes()})
 	}
-	if len(mfaAccounts) == 0 {
+	if len(user.MfaAccounts) == 0 {
 		plan.MfaAccounts = types.ListNull(types.ObjectType{AttrTypes: MfaAccountAttrTypes()})
 	}
-	if len(mfaItems) == 0 {
+	if len(user.MfaItems) == 0 {
 		plan.MfaItems = types.ListNull(types.ObjectType{AttrTypes: MfaItemAttrTypes()})
 	}
-	if len(faceIds) == 0 {
+	if len(user.FaceIds) == 0 {
 		plan.FaceIds = types.ListNull(types.ObjectType{AttrTypes: FaceIdAttrTypes()})
 	}
-	if len(cart) == 0 {
+	if len(user.Cart) == 0 {
 		plan.Cart = types.ListNull(types.ObjectType{AttrTypes: ProductInfoAttrTypes()})
 	}
 

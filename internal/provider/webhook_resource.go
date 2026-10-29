@@ -251,13 +251,16 @@ func (r *WebhookResource) headersFromSDK(_ context.Context, headers []*casdoorsd
 	return result, nil
 }
 
-func webhookPlanToSDK(ctx context.Context, plan WebhookResourceModel, createdTime string) (*casdoorsdk.Webhook, diag.Diagnostics) {
+// webhookPlanToSDK applies a WebhookResourceModel onto webhook, leaving fields
+// the provider does not manage untouched. Update passes the webhook fetched
+// from the server, because Casdoor overwrites every column on update.
+func webhookPlanToSDK(ctx context.Context, webhook *casdoorsdk.Webhook, plan WebhookResourceModel, createdTime string) diag.Diagnostics {
 	var diags diag.Diagnostics
 
 	headers, err := webhookHeadersToSDK(ctx, plan)
 	if err != nil {
 		diags.AddError("Error Converting Headers", err.Error())
-		return nil, diags
+		return diags
 	}
 
 	events, d := stringListToSDK(ctx, plan.Events)
@@ -267,25 +270,25 @@ func webhookPlanToSDK(ctx context.Context, plan WebhookResourceModel, createdTim
 	objectFields, d := stringListToSDK(ctx, plan.ObjectFields)
 	diags.Append(d...)
 	if diags.HasError() {
-		return nil, diags
+		return diags
 	}
 
-	return &casdoorsdk.Webhook{
-		Owner:          plan.Owner.ValueString(),
-		Name:           plan.Name.ValueString(),
-		CreatedTime:    createdTime,
-		Organization:   plan.Organization.ValueString(),
-		Url:            plan.Url.ValueString(),
-		Method:         plan.Method.ValueString(),
-		ContentType:    plan.ContentType.ValueString(),
-		Headers:        headers,
-		Events:         events,
-		TokenFields:    tokenFields,
-		ObjectFields:   objectFields,
-		IsUserExtended: plan.IsUserExtended.ValueBool(),
-		SingleOrgOnly:  plan.SingleOrgOnly.ValueBool(),
-		IsEnabled:      plan.IsEnabled.ValueBool(),
-	}, diags
+	webhook.Owner = plan.Owner.ValueString()
+	webhook.Name = plan.Name.ValueString()
+	webhook.CreatedTime = createdTime
+	webhook.Organization = plan.Organization.ValueString()
+	webhook.Url = plan.Url.ValueString()
+	webhook.Method = plan.Method.ValueString()
+	webhook.ContentType = plan.ContentType.ValueString()
+	webhook.Headers = headers
+	webhook.Events = events
+	webhook.TokenFields = tokenFields
+	webhook.ObjectFields = objectFields
+	webhook.IsUserExtended = plan.IsUserExtended.ValueBool()
+	webhook.SingleOrgOnly = plan.SingleOrgOnly.ValueBool()
+	webhook.IsEnabled = plan.IsEnabled.ValueBool()
+
+	return diags
 }
 
 func (r *WebhookResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -301,7 +304,8 @@ func (r *WebhookResource) Create(ctx context.Context, req resource.CreateRequest
 		createdTime = time.Now().UTC().Format(time.RFC3339)
 	}
 
-	webhook, diags := webhookPlanToSDK(ctx, plan, createdTime)
+	webhook := &casdoorsdk.Webhook{}
+	diags := webhookPlanToSDK(ctx, webhook, plan, createdTime)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -402,7 +406,24 @@ func (r *WebhookResource) Update(ctx context.Context, req resource.UpdateRequest
 		return
 	}
 
-	webhook, diags := webhookPlanToSDK(ctx, plan, plan.CreatedTime.ValueString())
+	id := plan.Owner.ValueString() + "/" + plan.Name.ValueString()
+	webhook, err := r.client.GetWebhook(id)
+	if err != nil {
+		resp.Diagnostics.AddError(
+			"Error Reading Webhook",
+			fmt.Sprintf("Could not read webhook %q before update: %s", id, err),
+		)
+		return
+	}
+	if webhook == nil {
+		resp.Diagnostics.AddError(
+			"Error Reading Webhook",
+			fmt.Sprintf("Webhook %q not found before update", id),
+		)
+		return
+	}
+
+	diags := webhookPlanToSDK(ctx, webhook, plan, plan.CreatedTime.ValueString())
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/casdoor/casdoor-go-sdk/casdoorsdk"
 	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 )
@@ -96,6 +97,26 @@ func TestAccPlanResource_productAdoption(t *testing.T) {
 			},
 		},
 	})
+}
+
+// TestAccPlanResource_preservesUnmanagedFields guards against Update
+// resetting fields the provider does not manage.
+func TestAccPlanResource_preservesUnmanagedFields(t *testing.T) {
+	config := setupTestConfig(t)
+	rName := "tf-test-" + acctest.RandStringFromCharSet(8, acctest.CharSetAlphaNum)
+
+	testAccPreservesUnmanagedField(
+		t, config,
+		testAccPlanResourceConfig(rName, "Test Plan"),
+		testAccPlanResourceConfig(rName, "Updated Plan"),
+		unmanagedField[casdoorsdk.Plan]{
+			id:     "built-in/" + rName,
+			get:    (*casdoorsdk.Client).GetPlan,
+			update: (*casdoorsdk.Client).UpdatePlan,
+			set:    func(p *casdoorsdk.Plan) { p.IsExclusive = true },
+			kept:   func(p *casdoorsdk.Plan) bool { return p.IsExclusive },
+		},
+	)
 }
 
 func testAccPlanProductAdoptionConfig(name, successUrl string) string {

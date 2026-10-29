@@ -227,6 +227,27 @@ func TestAccUserResource_import(t *testing.T) {
 	})
 }
 
+// TestAccUserResource_preservesUnmanagedFields guards against Update
+// resetting fields the provider does not manage.
+func TestAccUserResource_preservesUnmanagedFields(t *testing.T) {
+	config := setupTestConfig(t)
+	enableBuiltInUserCreation(t, config)
+	rName := "tf-test-" + acctest.RandStringFromCharSet(8, acctest.CharSetAlphaNum)
+
+	testAccPreservesUnmanagedField(
+		t, config,
+		testAccUserResourceConfig(config.OrganizationName, rName, "Test User"),
+		testAccUserResourceConfig(config.OrganizationName, rName, "Updated User"),
+		unmanagedField[casdoorsdk.User]{
+			id:     config.OrganizationName + "/" + rName,
+			get:    (*casdoorsdk.Client).GetUser,
+			update: (*casdoorsdk.Client).UpdateUser,
+			set:    func(u *casdoorsdk.User) { u.Telegram = "tf_user" },
+			kept:   func(u *casdoorsdk.User) bool { return u.Telegram == "tf_user" },
+		},
+	)
+}
+
 func testAccUserResourceConfig(owner, name, displayName string) string {
 	return fmt.Sprintf(`
 resource "casdoor_user" "test" {

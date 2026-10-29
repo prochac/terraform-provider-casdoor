@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/casdoor/casdoor-go-sdk/casdoorsdk"
 	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 )
@@ -66,6 +67,26 @@ func TestAccWebhookResource_import(t *testing.T) {
 			},
 		},
 	})
+}
+
+// TestAccWebhookResource_preservesUnmanagedFields guards against Update
+// resetting fields the provider does not manage.
+func TestAccWebhookResource_preservesUnmanagedFields(t *testing.T) {
+	config := setupTestConfig(t)
+	rName := "tf-test-" + acctest.RandStringFromCharSet(8, acctest.CharSetAlphaNum)
+
+	testAccPreservesUnmanagedField(
+		t, config,
+		testAccWebhookResourceConfig(rName, "https://example.com/hook"),
+		testAccWebhookResourceConfig(rName, "https://example.com/updated"),
+		unmanagedField[casdoorsdk.Webhook]{
+			id:     "built-in/" + rName,
+			get:    (*casdoorsdk.Client).GetWebhook,
+			update: (*casdoorsdk.Client).UpdateWebhook,
+			set:    func(w *casdoorsdk.Webhook) { w.MaxRetries = 3 },
+			kept:   func(w *casdoorsdk.Webhook) bool { return w.MaxRetries == 3 },
+		},
+	)
 }
 
 func testAccWebhookResourceConfig(name, url string) string {
