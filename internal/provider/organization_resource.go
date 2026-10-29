@@ -578,7 +578,10 @@ func (r *OrganizationResource) Configure(_ context.Context, req resource.Configu
 	r.client = client
 }
 
-func organizationPlanToSDK(ctx context.Context, plan OrganizationResourceModel, createdTime string) (*casdoorsdk.Organization, diag.Diagnostics) {
+// organizationPlanToSDK applies an OrganizationResourceModel onto org, leaving
+// fields the provider does not manage untouched. Update passes the organization
+// fetched from the server, because Casdoor overwrites every column on update.
+func organizationPlanToSDK(ctx context.Context, org *casdoorsdk.Organization, plan OrganizationResourceModel, createdTime string) diag.Diagnostics {
 	var diags diag.Diagnostics
 
 	passwordOptions, d := stringListToSDK(ctx, plan.PasswordOptions)
@@ -600,7 +603,7 @@ func organizationPlanToSDK(ctx context.Context, plan OrganizationResourceModel, 
 	defaultTokenFields, d := stringListToSDK(ctx, plan.DefaultTokenFields)
 	diags.Append(d...)
 	if diags.HasError() {
-		return nil, diags
+		return diags
 	}
 
 	// Convert nested objects.
@@ -609,7 +612,7 @@ func organizationPlanToSDK(ctx context.Context, plan OrganizationResourceModel, 
 		var themeModel ThemeDataModel
 		diags.Append(plan.ThemeData.As(ctx, &themeModel, basetypes.ObjectAsOptions{})...)
 		if diags.HasError() {
-			return nil, diags
+			return diags
 		}
 		themeData = &casdoorsdk.ThemeData{
 			ThemeType:    themeModel.ThemeType.ValueString(),
@@ -625,7 +628,7 @@ func organizationPlanToSDK(ctx context.Context, plan OrganizationResourceModel, 
 		var mfaModels []MfaItemModel
 		diags.Append(plan.MfaItems.ElementsAs(ctx, &mfaModels, false)...)
 		if diags.HasError() {
-			return nil, diags
+			return diags
 		}
 		for _, m := range mfaModels {
 			mfaItems = append(mfaItems, &casdoorsdk.MfaItem{
@@ -640,7 +643,7 @@ func organizationPlanToSDK(ctx context.Context, plan OrganizationResourceModel, 
 		var accountModels []AccountItemModel
 		diags.Append(plan.AccountItems.ElementsAs(ctx, &accountModels, false)...)
 		if diags.HasError() {
-			return nil, diags
+			return diags
 		}
 		for _, a := range accountModels {
 			accountItems = append(accountItems, &casdoorsdk.AccountItem{
@@ -653,58 +656,58 @@ func organizationPlanToSDK(ctx context.Context, plan OrganizationResourceModel, 
 		}
 	}
 
-	return &casdoorsdk.Organization{
-		Owner:                  plan.Owner.ValueString(),
-		Name:                   plan.Name.ValueString(),
-		CreatedTime:            createdTime,
-		DisplayName:            plan.DisplayName.ValueString(),
-		WebsiteUrl:             plan.WebsiteURL.ValueString(),
-		Logo:                   plan.Logo.ValueString(),
-		LogoDark:               plan.LogoDark.ValueString(),
-		Favicon:                plan.Favicon.ValueString(),
-		HasPrivilegeConsent:    plan.HasPrivilegeConsent.ValueBool(),
-		PasswordType:           plan.PasswordType.ValueString(),
-		PasswordSalt:           plan.PasswordSalt.ValueString(),
-		PasswordOptions:        passwordOptions,
-		PasswordObfuscatorType: plan.PasswordObfuscatorType.ValueString(),
-		PasswordObfuscatorKey:  plan.PasswordObfuscatorKey.ValueString(),
-		PasswordExpireDays:     int(plan.PasswordExpireDays.ValueInt64()),
-		CountryCodes:           countryCodes,
-		DefaultAvatar:          plan.DefaultAvatar.ValueString(),
-		DefaultApplication:     plan.DefaultApplication.ValueString(),
-		UserTypes:              userTypes,
-		Tags:                   tags,
-		Languages:              languages,
-		ThemeData:              themeData,
-		MasterPassword:         plan.MasterPassword.ValueString(),
-		DefaultPassword:        plan.DefaultPassword.ValueString(),
-		MasterVerificationCode: plan.MasterVerificationCode.ValueString(),
-		IpWhitelist:            plan.IPWhitelist.ValueString(),
-		InitScore:              int(plan.InitScore.ValueInt64()),
-		EnableSoftDeletion:     plan.EnableSoftDeletion.ValueBool(),
-		IsProfilePublic:        plan.IsProfilePublic.ValueBool(),
-		UseEmailAsUsername:     plan.UseEmailAsUsername.ValueBool(),
-		EnableTour:             plan.EnableTour.ValueBool(),
-		DisableSignin:          plan.DisableSignin.ValueBool(),
-		IpRestriction:          plan.IPRestriction.ValueString(),
-		NavItems:               navItems,
-		UserNavItems:           userNavItems,
-		WidgetItems:            widgetItems,
-		MfaItems:               mfaItems,
-		MfaRememberInHours:     int(plan.MfaRememberInHours.ValueInt64()),
-		AccountItems:           accountItems,
-		OrgBalance:             plan.OrgBalance.ValueFloat64(),
-		UserBalance:            plan.UserBalance.ValueFloat64(),
-		BalanceCredit:          plan.BalanceCredit.ValueFloat64(),
-		BalanceCurrency:        plan.BalanceCurrency.ValueString(),
-		AccountMenu:            plan.AccountMenu.ValueString(),
-		DcrPolicy:              plan.DcrPolicy.ValueString(),
-		PasswordHistoryCount:   int(plan.PasswordHistoryCount.ValueInt64()),
-		DefaultTokenFields:     defaultTokenFields,
-		EnableExclusiveSignin:  plan.EnableExclusiveSignin.ValueBool(),
-		MaxSessions:            int(plan.MaxSessions.ValueInt64()),
-		DisableConsole:         plan.DisableConsole.ValueBool(),
-	}, diags
+	org.Owner = plan.Owner.ValueString()
+	org.Name = plan.Name.ValueString()
+	org.CreatedTime = createdTime
+	org.DisplayName = plan.DisplayName.ValueString()
+	org.WebsiteUrl = plan.WebsiteURL.ValueString()
+	org.Logo = plan.Logo.ValueString()
+	org.LogoDark = plan.LogoDark.ValueString()
+	org.Favicon = plan.Favicon.ValueString()
+	org.HasPrivilegeConsent = plan.HasPrivilegeConsent.ValueBool()
+	org.PasswordType = plan.PasswordType.ValueString()
+	org.PasswordSalt = plan.PasswordSalt.ValueString()
+	org.PasswordOptions = passwordOptions
+	org.PasswordObfuscatorType = plan.PasswordObfuscatorType.ValueString()
+	org.PasswordObfuscatorKey = plan.PasswordObfuscatorKey.ValueString()
+	org.PasswordExpireDays = int(plan.PasswordExpireDays.ValueInt64())
+	org.CountryCodes = countryCodes
+	org.DefaultAvatar = plan.DefaultAvatar.ValueString()
+	org.DefaultApplication = plan.DefaultApplication.ValueString()
+	org.UserTypes = userTypes
+	org.Tags = tags
+	org.Languages = languages
+	org.ThemeData = themeData
+	org.MasterPassword = plan.MasterPassword.ValueString()
+	org.DefaultPassword = plan.DefaultPassword.ValueString()
+	org.MasterVerificationCode = plan.MasterVerificationCode.ValueString()
+	org.IpWhitelist = plan.IPWhitelist.ValueString()
+	org.InitScore = int(plan.InitScore.ValueInt64())
+	org.EnableSoftDeletion = plan.EnableSoftDeletion.ValueBool()
+	org.IsProfilePublic = plan.IsProfilePublic.ValueBool()
+	org.UseEmailAsUsername = plan.UseEmailAsUsername.ValueBool()
+	org.EnableTour = plan.EnableTour.ValueBool()
+	org.DisableSignin = plan.DisableSignin.ValueBool()
+	org.IpRestriction = plan.IPRestriction.ValueString()
+	org.NavItems = navItems
+	org.UserNavItems = userNavItems
+	org.WidgetItems = widgetItems
+	org.MfaItems = mfaItems
+	org.MfaRememberInHours = int(plan.MfaRememberInHours.ValueInt64())
+	org.AccountItems = accountItems
+	org.OrgBalance = plan.OrgBalance.ValueFloat64()
+	org.UserBalance = plan.UserBalance.ValueFloat64()
+	org.BalanceCredit = plan.BalanceCredit.ValueFloat64()
+	org.BalanceCurrency = plan.BalanceCurrency.ValueString()
+	org.AccountMenu = plan.AccountMenu.ValueString()
+	org.DcrPolicy = plan.DcrPolicy.ValueString()
+	org.PasswordHistoryCount = int(plan.PasswordHistoryCount.ValueInt64())
+	org.DefaultTokenFields = defaultTokenFields
+	org.EnableExclusiveSignin = plan.EnableExclusiveSignin.ValueBool()
+	org.MaxSessions = int(plan.MaxSessions.ValueInt64())
+	org.DisableConsole = plan.DisableConsole.ValueBool()
+
+	return diags
 }
 
 func (r *OrganizationResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -720,7 +723,8 @@ func (r *OrganizationResource) Create(ctx context.Context, req resource.CreateRe
 		createdTime = time.Now().UTC().Format(time.RFC3339)
 	}
 
-	org, diags := organizationPlanToSDK(ctx, plan, createdTime)
+	org := &casdoorsdk.Organization{}
+	diags := organizationPlanToSDK(ctx, org, plan, createdTime)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -936,7 +940,24 @@ func (r *OrganizationResource) Update(ctx context.Context, req resource.UpdateRe
 		return
 	}
 
-	org, diags := organizationPlanToSDK(ctx, plan, plan.CreatedTime.ValueString())
+	id := plan.Owner.ValueString() + "/" + plan.Name.ValueString()
+	org, err := r.client.GetOrganization(id)
+	if err != nil {
+		resp.Diagnostics.AddError(
+			"Error Reading Organization",
+			fmt.Sprintf("Could not read organization %q before update: %s", id, err),
+		)
+		return
+	}
+	if org == nil {
+		resp.Diagnostics.AddError(
+			"Error Reading Organization",
+			fmt.Sprintf("Organization %q not found before update", id),
+		)
+		return
+	}
+
+	diags := organizationPlanToSDK(ctx, org, plan, plan.CreatedTime.ValueString())
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
