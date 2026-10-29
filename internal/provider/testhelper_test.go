@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/casdoor/casdoor-go-sdk/casdoorsdk"
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 	"github.com/testcontainers/testcontainers-go"
@@ -344,4 +345,17 @@ provider "casdoor" {
   application_name  = %q
 }
 `, config.Endpoint, config.ClientID, config.ClientSecret, config.Certificate, config.OrganizationName, config.ApplicationName)
+}
+
+// testSDKClient returns a Casdoor SDK client for the test server, used to
+// inspect or change objects behind the provider's back.
+func testSDKClient(config CasdoorTestConfig) *casdoorsdk.Client {
+	return casdoorsdk.NewClient(
+		config.Endpoint,
+		config.ClientID,
+		config.ClientSecret,
+		config.Certificate,
+		config.OrganizationName,
+		config.ApplicationName,
+	)
 }

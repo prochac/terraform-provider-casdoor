@@ -1108,10 +1108,12 @@ func (r *ApplicationResource) Configure(_ context.Context, req resource.Configur
 	r.client = client
 }
 
-// applicationPlanToSDK converts an ApplicationResourceModel into a casdoorsdk.Application.
+// applicationPlanToSDK applies an ApplicationResourceModel onto app, leaving
+// fields the provider does not manage untouched. Update passes the application
+// fetched from the server, because Casdoor overwrites every column on update.
 // The createdTime, clientID, and clientSecret parameters allow callers to pass in values
 // that differ between Create (computed) and Update (from state).
-func applicationPlanToSDK(ctx context.Context, plan ApplicationResourceModel, createdTime, clientID, clientSecret string) (*casdoorsdk.Application, diag.Diagnostics) {
+func applicationPlanToSDK(ctx context.Context, app *casdoorsdk.Application, plan ApplicationResourceModel, createdTime, clientID, clientSecret string) diag.Diagnostics {
 	var diags diag.Diagnostics
 
 	// Convert list types to Go slices.
@@ -1126,7 +1128,7 @@ func applicationPlanToSDK(ctx context.Context, plan ApplicationResourceModel, cr
 	otherDomains, d := stringListToSDK(ctx, plan.OtherDomains)
 	diags.Append(d...)
 	if diags.HasError() {
-		return nil, diags
+		return diags
 	}
 
 	// Convert nested objects.
@@ -1135,7 +1137,7 @@ func applicationPlanToSDK(ctx context.Context, plan ApplicationResourceModel, cr
 		var themeModel ThemeDataModel
 		diags.Append(plan.ThemeData.As(ctx, &themeModel, basetypes.ObjectAsOptions{})...)
 		if diags.HasError() {
-			return nil, diags
+			return diags
 		}
 		themeData = &casdoorsdk.ThemeData{
 			ThemeType:    themeModel.ThemeType.ValueString(),
@@ -1152,7 +1154,7 @@ func applicationPlanToSDK(ctx context.Context, plan ApplicationResourceModel, cr
 		var providerModels []ProviderItemModel
 		diags.Append(plan.Providers.ElementsAs(ctx, &providerModels, false)...)
 		if diags.HasError() {
-			return nil, diags
+			return diags
 		}
 		for _, p := range providerModels {
 			var countryCodes []string
@@ -1179,7 +1181,7 @@ func applicationPlanToSDK(ctx context.Context, plan ApplicationResourceModel, cr
 		var methodModels []SigninMethodModel
 		diags.Append(plan.SigninMethods.ElementsAs(ctx, &methodModels, false)...)
 		if diags.HasError() {
-			return nil, diags
+			return diags
 		}
 		for _, m := range methodModels {
 			signinMethods = append(signinMethods, &casdoorsdk.SigninMethod{
@@ -1196,7 +1198,7 @@ func applicationPlanToSDK(ctx context.Context, plan ApplicationResourceModel, cr
 		var itemModels []SignupItemModel
 		diags.Append(plan.SignupItems.ElementsAs(ctx, &itemModels, false)...)
 		if diags.HasError() {
-			return nil, diags
+			return diags
 		}
 		for _, i := range itemModels {
 			var options []string
@@ -1225,7 +1227,7 @@ func applicationPlanToSDK(ctx context.Context, plan ApplicationResourceModel, cr
 		var itemModels []SigninItemModel
 		diags.Append(plan.SigninItems.ElementsAs(ctx, &itemModels, false)...)
 		if diags.HasError() {
-			return nil, diags
+			return diags
 		}
 		for _, i := range itemModels {
 			signinItems = append(signinItems, &casdoorsdk.SigninItem{
@@ -1246,7 +1248,7 @@ func applicationPlanToSDK(ctx context.Context, plan ApplicationResourceModel, cr
 		var samlModels []SamlItemModel
 		diags.Append(plan.SamlAttributes.ElementsAs(ctx, &samlModels, false)...)
 		if diags.HasError() {
-			return nil, diags
+			return diags
 		}
 		for _, s := range samlModels {
 			samlAttributes = append(samlAttributes, &casdoorsdk.SamlItem{
@@ -1263,7 +1265,7 @@ func applicationPlanToSDK(ctx context.Context, plan ApplicationResourceModel, cr
 		var jwtModels []JwtItemModel
 		diags.Append(plan.TokenAttributes.ElementsAs(ctx, &jwtModels, false)...)
 		if diags.HasError() {
-			return nil, diags
+			return diags
 		}
 		for _, j := range jwtModels {
 			tokenAttributes = append(tokenAttributes, &casdoorsdk.JwtItem{
@@ -1280,7 +1282,7 @@ func applicationPlanToSDK(ctx context.Context, plan ApplicationResourceModel, cr
 		var scopeModels []ScopeItemModel
 		diags.Append(plan.Scopes.ElementsAs(ctx, &scopeModels, false)...)
 		if diags.HasError() {
-			return nil, diags
+			return diags
 		}
 		for _, s := range scopeModels {
 			tools := make([]string, 0)
@@ -1297,96 +1299,94 @@ func applicationPlanToSDK(ctx context.Context, plan ApplicationResourceModel, cr
 	}
 
 	if diags.HasError() {
-		return nil, diags
+		return diags
 	}
 
-	app := &casdoorsdk.Application{
-		Owner:                        plan.Owner.ValueString(),
-		Name:                         plan.Name.ValueString(),
-		CreatedTime:                  createdTime,
-		DisplayName:                  plan.DisplayName.ValueString(),
-		Category:                     plan.Category.ValueString(),
-		Type:                         plan.Type.ValueString(),
-		Title:                        plan.Title.ValueString(),
-		Favicon:                      plan.Favicon.ValueString(),
-		Logo:                         plan.Logo.ValueString(),
-		LogoDark:                     plan.LogoDark.ValueString(),
-		HomepageUrl:                  plan.HomepageURL.ValueString(),
-		Description:                  plan.Description.ValueString(),
-		Organization:                 plan.Organization.ValueString(),
-		Cert:                         plan.Cert.ValueString(),
-		DefaultGroup:                 plan.DefaultGroup.ValueString(),
-		EnablePassword:               plan.EnablePassword.ValueBool(),
-		EnableSignUp:                 plan.EnableSignUp.ValueBool(),
-		EnableSigninSession:          plan.EnableSigninSession.ValueBool(),
-		EnableAutoSignin:             plan.EnableAutoSignin.ValueBool(),
-		EnableCodeSignin:             plan.EnableCodeSignin.ValueBool(),
-		EnableExclusiveSignin:        plan.EnableExclusiveSignin.ValueBool(),
-		MaxSessions:                  int(plan.MaxSessions.ValueInt64()),
-		EnableSamlCompress:           plan.EnableSamlCompress.ValueBool(),
-		EnableSamlC14n10:             plan.EnableSamlC14n10.ValueBool(),
-		EnableSamlPostBinding:        plan.EnableSamlPostBinding.ValueBool(),
-		EnableSamlAssertionSignature: plan.EnableSamlAssertionSignature.ValueBool(),
-		DisableSamlAttributes:        plan.DisableSamlAttributes.ValueBool(),
-		UseEmailAsSamlNameId:         plan.UseEmailAsSamlNameId.ValueBool(),
-		EnableWebAuthn:               plan.EnableWebAuthn.ValueBool(),
-		EnableLinkWithEmail:          plan.EnableLinkWithEmail.ValueBool(),
-		DisableSignin:                plan.DisableSignin.ValueBool(),
-		IsShared:                     plan.IsShared.ValueBool(),
-		ClientId:                     clientID,
-		ClientSecret:                 clientSecret,
-		RedirectUris:                 redirectURIs,
-		TokenFormat:                  plan.TokenFormat.ValueString(),
-		TokenSigningMethod:           plan.TokenSigningMethod.ValueString(),
-		TokenGroupFormat:             plan.TokenGroupFormat.ValueString(),
-		TokenFields:                  tokenFields,
-		TokenAttributes:              tokenAttributes,
-		ExpireInHours:                plan.ExpireInHours.ValueFloat64(),
-		RefreshExpireInHours:         plan.RefreshExpireInHours.ValueFloat64(),
-		CookieExpireInHours:          plan.CookieExpireInHours.ValueInt64(),
-		GrantTypes:                   grantTypes,
-		SamlReplyUrl:                 plan.SamlReplyUrl.ValueString(),
-		SamlSingleLogoutUrl:          plan.SamlSingleLogoutUrl.ValueString(),
-		SamlHashAlgorithm:            plan.SamlHashAlgorithm.ValueString(),
-		SamlAttributes:               samlAttributes,
-		SignupUrl:                    plan.SignupUrl.ValueString(),
-		SigninUrl:                    plan.SigninUrl.ValueString(),
-		ForgetUrl:                    plan.ForgetUrl.ValueString(),
-		AffiliationUrl:               plan.AffiliationUrl.ValueString(),
-		HeaderHtml:                   plan.HeaderHtml.ValueString(),
-		FooterHtml:                   plan.FooterHtml.ValueString(),
-		SignupHtml:                   plan.SignupHtml.ValueString(),
-		SigninHtml:                   plan.SigninHtml.ValueString(),
-		FormCss:                      plan.FormCss.ValueString(),
-		FormCssMobile:                plan.FormCssMobile.ValueString(),
-		FormOffset:                   int(plan.FormOffset.ValueInt64()),
-		FormSideHtml:                 plan.FormSideHtml.ValueString(),
-		FormBackgroundUrl:            plan.FormBackgroundUrl.ValueString(),
-		FormBackgroundUrlMobile:      plan.FormBackgroundUrlMobile.ValueString(),
-		ThemeData:                    themeData,
-		IpRestriction:                plan.IpRestriction.ValueString(),
-		IpWhitelist:                  plan.IpWhitelist.ValueString(),
-		FailedSigninLimit:            int(plan.FailedSigninLimit.ValueInt64()),
-		FailedSigninFrozenTime:       int(plan.FailedSigninFrozenTime.ValueInt64()),
-		CodeResendTimeout:            int(plan.CodeResendTimeout.ValueInt64()),
-		OrgChoiceMode:                plan.OrgChoiceMode.ValueString(),
-		TermsOfUse:                   plan.TermsOfUse.ValueString(),
-		Tags:                         tags,
-		ForcedRedirectOrigin:         plan.ForcedRedirectOrigin.ValueString(),
-		Order:                        int(plan.Order.ValueInt64()),
-		Providers:                    providers,
-		SigninMethods:                signinMethods,
-		SignupItems:                  signupItems,
-		SigninItems:                  signinItems,
-		Scopes:                       scopes,
-		Domain:                       plan.Domain.ValueString(),
-		OtherDomains:                 otherDomains,
-		UpstreamHost:                 plan.UpstreamHost.ValueString(),
-		SslMode:                      plan.SslMode.ValueString(),
-		SslCert:                      plan.SslCert.ValueString(),
-	}
+	app.Owner = plan.Owner.ValueString()
+	app.Name = plan.Name.ValueString()
+	app.CreatedTime = createdTime
+	app.DisplayName = plan.DisplayName.ValueString()
+	app.Category = plan.Category.ValueString()
+	app.Type = plan.Type.ValueString()
+	app.Title = plan.Title.ValueString()
+	app.Favicon = plan.Favicon.ValueString()
+	app.Logo = plan.Logo.ValueString()
+	app.LogoDark = plan.LogoDark.ValueString()
+	app.HomepageUrl = plan.HomepageURL.ValueString()
+	app.Description = plan.Description.ValueString()
+	app.Organization = plan.Organization.ValueString()
+	app.Cert = plan.Cert.ValueString()
+	app.DefaultGroup = plan.DefaultGroup.ValueString()
+	app.EnablePassword = plan.EnablePassword.ValueBool()
+	app.EnableSignUp = plan.EnableSignUp.ValueBool()
+	app.EnableSigninSession = plan.EnableSigninSession.ValueBool()
+	app.EnableAutoSignin = plan.EnableAutoSignin.ValueBool()
+	app.EnableCodeSignin = plan.EnableCodeSignin.ValueBool()
+	app.EnableExclusiveSignin = plan.EnableExclusiveSignin.ValueBool()
+	app.MaxSessions = int(plan.MaxSessions.ValueInt64())
+	app.EnableSamlCompress = plan.EnableSamlCompress.ValueBool()
+	app.EnableSamlC14n10 = plan.EnableSamlC14n10.ValueBool()
+	app.EnableSamlPostBinding = plan.EnableSamlPostBinding.ValueBool()
+	app.EnableSamlAssertionSignature = plan.EnableSamlAssertionSignature.ValueBool()
+	app.DisableSamlAttributes = plan.DisableSamlAttributes.ValueBool()
+	app.UseEmailAsSamlNameId = plan.UseEmailAsSamlNameId.ValueBool()
+	app.EnableWebAuthn = plan.EnableWebAuthn.ValueBool()
+	app.EnableLinkWithEmail = plan.EnableLinkWithEmail.ValueBool()
+	app.DisableSignin = plan.DisableSignin.ValueBool()
+	app.IsShared = plan.IsShared.ValueBool()
+	app.ClientId = clientID
+	app.ClientSecret = clientSecret
+	app.RedirectUris = redirectURIs
+	app.TokenFormat = plan.TokenFormat.ValueString()
+	app.TokenSigningMethod = plan.TokenSigningMethod.ValueString()
+	app.TokenGroupFormat = plan.TokenGroupFormat.ValueString()
+	app.TokenFields = tokenFields
+	app.TokenAttributes = tokenAttributes
+	app.ExpireInHours = plan.ExpireInHours.ValueFloat64()
+	app.RefreshExpireInHours = plan.RefreshExpireInHours.ValueFloat64()
+	app.CookieExpireInHours = plan.CookieExpireInHours.ValueInt64()
+	app.GrantTypes = grantTypes
+	app.SamlReplyUrl = plan.SamlReplyUrl.ValueString()
+	app.SamlSingleLogoutUrl = plan.SamlSingleLogoutUrl.ValueString()
+	app.SamlHashAlgorithm = plan.SamlHashAlgorithm.ValueString()
+	app.SamlAttributes = samlAttributes
+	app.SignupUrl = plan.SignupUrl.ValueString()
+	app.SigninUrl = plan.SigninUrl.ValueString()
+	app.ForgetUrl = plan.ForgetUrl.ValueString()
+	app.AffiliationUrl = plan.AffiliationUrl.ValueString()
+	app.HeaderHtml = plan.HeaderHtml.ValueString()
+	app.FooterHtml = plan.FooterHtml.ValueString()
+	app.SignupHtml = plan.SignupHtml.ValueString()
+	app.SigninHtml = plan.SigninHtml.ValueString()
+	app.FormCss = plan.FormCss.ValueString()
+	app.FormCssMobile = plan.FormCssMobile.ValueString()
+	app.FormOffset = int(plan.FormOffset.ValueInt64())
+	app.FormSideHtml = plan.FormSideHtml.ValueString()
+	app.FormBackgroundUrl = plan.FormBackgroundUrl.ValueString()
+	app.FormBackgroundUrlMobile = plan.FormBackgroundUrlMobile.ValueString()
+	app.ThemeData = themeData
+	app.IpRestriction = plan.IpRestriction.ValueString()
+	app.IpWhitelist = plan.IpWhitelist.ValueString()
+	app.FailedSigninLimit = int(plan.FailedSigninLimit.ValueInt64())
+	app.FailedSigninFrozenTime = int(plan.FailedSigninFrozenTime.ValueInt64())
+	app.CodeResendTimeout = int(plan.CodeResendTimeout.ValueInt64())
+	app.OrgChoiceMode = plan.OrgChoiceMode.ValueString()
+	app.TermsOfUse = plan.TermsOfUse.ValueString()
+	app.Tags = tags
+	app.ForcedRedirectOrigin = plan.ForcedRedirectOrigin.ValueString()
+	app.Order = int(plan.Order.ValueInt64())
+	app.Providers = providers
+	app.SigninMethods = signinMethods
+	app.SignupItems = signupItems
+	app.SigninItems = signinItems
+	app.Scopes = scopes
+	app.Domain = plan.Domain.ValueString()
+	app.OtherDomains = otherDomains
+	app.UpstreamHost = plan.UpstreamHost.ValueString()
+	app.SslMode = plan.SslMode.ValueString()
+	app.SslCert = plan.SslCert.ValueString()
 
-	return app, diags
+	return diags
 }
 
 func (r *ApplicationResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -1402,7 +1402,8 @@ func (r *ApplicationResource) Create(ctx context.Context, req resource.CreateReq
 		createdTime = time.Now().UTC().Format(time.RFC3339)
 	}
 
-	app, diags := applicationPlanToSDK(ctx, plan, createdTime, "", "")
+	app := &casdoorsdk.Application{}
+	diags := applicationPlanToSDK(ctx, app, plan, createdTime, "", "")
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -2002,7 +2003,24 @@ func (r *ApplicationResource) Update(ctx context.Context, req resource.UpdateReq
 		return
 	}
 
-	app, diags := applicationPlanToSDK(ctx, plan, state.CreatedTime.ValueString(), state.ClientID.ValueString(), state.ClientSecret.ValueString())
+	id := plan.Owner.ValueString() + "/" + plan.Name.ValueString()
+	app, err := r.client.GetApplication(id)
+	if err != nil {
+		resp.Diagnostics.AddError(
+			"Error Reading Application",
+			fmt.Sprintf("Could not read application %q before update: %s", id, err),
+		)
+		return
+	}
+	if app == nil {
+		resp.Diagnostics.AddError(
+			"Error Reading Application",
+			fmt.Sprintf("Application %q not found before update", id),
+		)
+		return
+	}
+
+	diags := applicationPlanToSDK(ctx, app, plan, state.CreatedTime.ValueString(), state.ClientID.ValueString(), state.ClientSecret.ValueString())
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return

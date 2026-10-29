@@ -9,6 +9,7 @@ import (
 	"github.com/casdoor/casdoor-go-sdk/casdoorsdk"
 	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
 )
 
 // TestCasdoorSDKApplicationClient tests the Casdoor SDK client directly for applications.
@@ -248,6 +249,51 @@ func TestAccApplicationResource_generatedClientId(t *testing.T) {
 						}
 						return nil
 					}),
+				),
+			},
+		},
+	})
+}
+
+// TestAccApplicationResource_preservesUnmanagedFields guards against Update
+// resetting fields the provider does not manage: Casdoor writes every column
+// on update, so anything missing from the request would be zeroed.
+func TestAccApplicationResource_preservesUnmanagedFields(t *testing.T) {
+	config := setupTestConfig(t)
+	client := testSDKClient(config)
+	rName := "tf-test-" + acctest.RandStringFromCharSet(8, acctest.CharSetAlphaNum)
+	id := "admin/" + rName
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(config),
+		Steps: []resource.TestStep{
+			{
+				Config: testAccProviderConfig(config) + testAccApplicationResourceConfig(rName, config.OrganizationName, "Test Application"),
+			},
+			{
+				PreConfig: func() {
+					app, err := client.GetApplication(id)
+					if err != nil || app == nil {
+						t.Fatalf("Failed to get application %q: %v", id, err)
+					}
+					app.EnableGuestSignin = true
+					if ok, err := client.UpdateApplication(app); err != nil || !ok {
+						t.Fatalf("Failed to set enableGuestSignin out of band: ok=%v err=%v", ok, err)
+					}
+				},
+				Config: testAccProviderConfig(config) + testAccApplicationResourceConfig(rName, config.OrganizationName, "Updated Application"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("casdoor_application.test", "display_name", "Updated Application"),
+					func(*terraform.State) error {
+						app, err := client.GetApplication(id)
+						if err != nil || app == nil {
+							return fmt.Errorf("get application %q: %v", id, err)
+						}
+						if !app.EnableGuestSignin {
+							return fmt.Errorf("enableGuestSignin was reset by the update")
+						}
+						return nil
+					},
 				),
 			},
 		},
