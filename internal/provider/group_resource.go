@@ -204,33 +204,45 @@ func (r *GroupResource) Configure(_ context.Context, req resource.ConfigureReque
 	r.client = client
 }
 
-func groupPlanToSDK(ctx context.Context, plan GroupResourceModel, createdTime, updatedTime string) (*casdoorsdk.Group, diag.Diagnostics) {
+// groupPlanToSDK applies a GroupResourceModel onto group, leaving fields the
+// provider does not manage untouched. Update passes the group fetched from the
+// server, because Casdoor overwrites every column on update. Computed values
+// still unknown in the plan keep what the server has.
+func groupPlanToSDK(ctx context.Context, group *casdoorsdk.Group, plan GroupResourceModel, createdTime, updatedTime string) diag.Diagnostics {
 	var diags diag.Diagnostics
 
 	users, d := stringListToSDK(ctx, plan.Users)
 	diags.Append(d...)
 	if diags.HasError() {
-		return nil, diags
+		return diags
 	}
 
-	return &casdoorsdk.Group{
-		Owner:        plan.Owner.ValueString(),
-		Name:         plan.Name.ValueString(),
-		CreatedTime:  createdTime,
-		UpdatedTime:  updatedTime,
-		DisplayName:  plan.DisplayName.ValueString(),
-		Manager:      plan.Manager.ValueString(),
-		ContactEmail: plan.ContactEmail.ValueString(),
-		Type:         plan.Type.ValueString(),
-		ParentId:     plan.ParentId.ValueString(),
-		ParentName:   plan.ParentName.ValueString(),
-		Title:        plan.Title.ValueString(),
-		Key:          plan.Key.ValueString(),
-		IsTopGroup:   plan.IsTopGroup.ValueBool(),
-		Users:        users,
-		IsEnabled:    plan.IsEnabled.ValueBool(),
-		GidNumber:    int(plan.GidNumber.ValueInt64()),
-	}, diags
+	group.Owner = plan.Owner.ValueString()
+	group.Name = plan.Name.ValueString()
+	group.CreatedTime = createdTime
+	group.UpdatedTime = updatedTime
+	group.DisplayName = plan.DisplayName.ValueString()
+	group.Manager = plan.Manager.ValueString()
+	group.ContactEmail = plan.ContactEmail.ValueString()
+	group.Type = plan.Type.ValueString()
+	group.ParentId = plan.ParentId.ValueString()
+	if !plan.ParentName.IsUnknown() {
+		group.ParentName = plan.ParentName.ValueString()
+	}
+	if !plan.Title.IsUnknown() {
+		group.Title = plan.Title.ValueString()
+	}
+	if !plan.Key.IsUnknown() {
+		group.Key = plan.Key.ValueString()
+	}
+	group.IsTopGroup = plan.IsTopGroup.ValueBool()
+	group.Users = users
+	group.IsEnabled = plan.IsEnabled.ValueBool()
+	if !plan.GidNumber.IsUnknown() {
+		group.GidNumber = int(plan.GidNumber.ValueInt64())
+	}
+
+	return diags
 }
 
 func (r *GroupResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -246,7 +258,8 @@ func (r *GroupResource) Create(ctx context.Context, req resource.CreateRequest, 
 		createdTime = time.Now().UTC().Format(time.RFC3339)
 	}
 
-	group, diags := groupPlanToSDK(ctx, plan, createdTime, createdTime)
+	group := &casdoorsdk.Group{}
+	diags := groupPlanToSDK(ctx, group, plan, createdTime, createdTime)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -353,26 +366,27 @@ func (r *GroupResource) Update(ctx context.Context, req resource.UpdateRequest, 
 		return
 	}
 
-	users, diags := stringListToSDK(ctx, plan.Users)
-	resp.Diagnostics.Append(diags...)
-	if resp.Diagnostics.HasError() {
+	id := plan.Owner.ValueString() + "/" + plan.Name.ValueString()
+	group, err := r.client.GetGroup(id)
+	if err != nil {
+		resp.Diagnostics.AddError(
+			"Error Reading Group",
+			fmt.Sprintf("Could not read group %q before update: %s", id, err),
+		)
+		return
+	}
+	if group == nil {
+		resp.Diagnostics.AddError(
+			"Error Reading Group",
+			fmt.Sprintf("Group %q not found before update", id),
+		)
 		return
 	}
 
-	group := &casdoorsdk.Group{
-		Owner:        plan.Owner.ValueString(),
-		Name:         plan.Name.ValueString(),
-		CreatedTime:  plan.CreatedTime.ValueString(),
-		UpdatedTime:  plan.UpdatedTime.ValueString(),
-		DisplayName:  plan.DisplayName.ValueString(),
-		Manager:      plan.Manager.ValueString(),
-		ContactEmail: plan.ContactEmail.ValueString(),
-		Type:         plan.Type.ValueString(),
-		ParentId:     plan.ParentId.ValueString(),
-		IsTopGroup:   plan.IsTopGroup.ValueBool(),
-		Users:        users,
-		IsEnabled:    plan.IsEnabled.ValueBool(),
-		GidNumber:    int(plan.GidNumber.ValueInt64()),
+	diags := groupPlanToSDK(ctx, group, plan, plan.CreatedTime.ValueString(), plan.UpdatedTime.ValueString())
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
 	}
 
 	ok, err := r.client.UpdateGroup(group)

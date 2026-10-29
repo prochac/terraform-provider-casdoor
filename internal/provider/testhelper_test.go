@@ -16,6 +16,8 @@ import (
 	"github.com/casdoor/casdoor-go-sdk/casdoorsdk"
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
+	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 )
@@ -358,4 +360,57 @@ func testSDKClient(config CasdoorTestConfig) *casdoorsdk.Client {
 		config.OrganizationName,
 		config.ApplicationName,
 	)
+}
+
+// unmanagedField describes a field of a Casdoor object that the resource does
+// not manage, and how to set and check it through the SDK.
+type unmanagedField[T any] struct {
+	// id is the owner/name of the object the resource creates.
+	id     string
+	get    func(*casdoorsdk.Client, string) (*T, error)
+	update func(*casdoorsdk.Client, *T) (bool, error)
+	set    func(*T)
+	kept   func(*T) bool
+}
+
+// testAccPreservesUnmanagedField sets a field the resource does not manage
+// behind its back, applies createConfig followed by updateConfig, and checks
+// the field survived the update. Casdoor writes every column on update, so a
+// request built from the plan alone would reset it.
+func testAccPreservesUnmanagedField[T any](t *testing.T, config CasdoorTestConfig, createConfig, updateConfig string, f unmanagedField[T]) {
+	t.Helper()
+
+	client := testSDKClient(config)
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(config),
+		Steps: []resource.TestStep{
+			{
+				Config: testAccProviderConfig(config) + createConfig,
+			},
+			{
+				PreConfig: func() {
+					obj, err := f.get(client, f.id)
+					if err != nil || obj == nil {
+						t.Fatalf("Failed to get %q: %v", f.id, err)
+					}
+					f.set(obj)
+					if ok, err := f.update(client, obj); err != nil || !ok {
+						t.Fatalf("Failed to update %q out of band: ok=%v err=%v", f.id, ok, err)
+					}
+				},
+				Config: testAccProviderConfig(config) + updateConfig,
+				Check: func(*terraform.State) error {
+					obj, err := f.get(client, f.id)
+					if err != nil || obj == nil {
+						return fmt.Errorf("get %q: %v", f.id, err)
+					}
+					if !f.kept(obj) {
+						return fmt.Errorf("the update reset a field the resource does not manage on %q", f.id)
+					}
+					return nil
+				},
+			},
+		},
+	})
 }

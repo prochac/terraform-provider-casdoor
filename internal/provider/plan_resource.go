@@ -175,7 +175,10 @@ func (r *PlanResource) Configure(_ context.Context, req resource.ConfigureReques
 	r.client = client
 }
 
-func planPlanToSDK(ctx context.Context, plan PlanResourceModel, createdTime string) (*casdoorsdk.Plan, diag.Diagnostics) {
+// planPlanToSDK applies a PlanResourceModel onto planObj, leaving fields the
+// provider does not manage untouched. Update passes the plan fetched from the
+// server, because Casdoor overwrites every column on update.
+func planPlanToSDK(ctx context.Context, planObj *casdoorsdk.Plan, plan PlanResourceModel, createdTime string) diag.Diagnostics {
 	var diags diag.Diagnostics
 
 	paymentProviders, d := stringListToSDK(ctx, plan.PaymentProviders)
@@ -183,24 +186,24 @@ func planPlanToSDK(ctx context.Context, plan PlanResourceModel, createdTime stri
 	options, d := stringListToSDK(ctx, plan.Options)
 	diags.Append(d...)
 	if diags.HasError() {
-		return nil, diags
+		return diags
 	}
 
-	return &casdoorsdk.Plan{
-		Owner:            plan.Owner.ValueString(),
-		Name:             plan.Name.ValueString(),
-		CreatedTime:      createdTime,
-		DisplayName:      plan.DisplayName.ValueString(),
-		Description:      plan.Description.ValueString(),
-		Price:            plan.Price.ValueFloat64(),
-		Currency:         plan.Currency.ValueString(),
-		Period:           plan.Period.ValueString(),
-		Product:          plan.Product.ValueString(),
-		PaymentProviders: paymentProviders,
-		IsEnabled:        plan.IsEnabled.ValueBool(),
-		Role:             plan.Role.ValueString(),
-		Options:          options,
-	}, diags
+	planObj.Owner = plan.Owner.ValueString()
+	planObj.Name = plan.Name.ValueString()
+	planObj.CreatedTime = createdTime
+	planObj.DisplayName = plan.DisplayName.ValueString()
+	planObj.Description = plan.Description.ValueString()
+	planObj.Price = plan.Price.ValueFloat64()
+	planObj.Currency = plan.Currency.ValueString()
+	planObj.Period = plan.Period.ValueString()
+	planObj.Product = plan.Product.ValueString()
+	planObj.PaymentProviders = paymentProviders
+	planObj.IsEnabled = plan.IsEnabled.ValueBool()
+	planObj.Role = plan.Role.ValueString()
+	planObj.Options = options
+
+	return diags
 }
 
 func (r *PlanResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -216,7 +219,8 @@ func (r *PlanResource) Create(ctx context.Context, req resource.CreateRequest, r
 		createdTime = time.Now().UTC().Format(time.RFC3339)
 	}
 
-	planObj, diags := planPlanToSDK(ctx, plan, createdTime)
+	planObj := &casdoorsdk.Plan{}
+	diags := planPlanToSDK(ctx, planObj, plan, createdTime)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -308,7 +312,24 @@ func (r *PlanResource) Update(ctx context.Context, req resource.UpdateRequest, r
 		return
 	}
 
-	planObj, diags := planPlanToSDK(ctx, plan, plan.CreatedTime.ValueString())
+	id := plan.Owner.ValueString() + "/" + plan.Name.ValueString()
+	planObj, err := r.client.GetPlan(id)
+	if err != nil {
+		resp.Diagnostics.AddError(
+			"Error Reading Plan",
+			fmt.Sprintf("Could not read plan %q before update: %s", id, err),
+		)
+		return
+	}
+	if planObj == nil {
+		resp.Diagnostics.AddError(
+			"Error Reading Plan",
+			fmt.Sprintf("Plan %q not found before update", id),
+		)
+		return
+	}
+
+	diags := planPlanToSDK(ctx, planObj, plan, plan.CreatedTime.ValueString())
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return

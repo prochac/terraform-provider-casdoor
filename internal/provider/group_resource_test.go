@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/casdoor/casdoor-go-sdk/casdoorsdk"
 	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 )
@@ -65,6 +66,26 @@ func TestAccGroupResource_import(t *testing.T) {
 			},
 		},
 	})
+}
+
+// TestAccGroupResource_preservesUnmanagedFields guards against Update
+// resetting fields the provider does not manage.
+func TestAccGroupResource_preservesUnmanagedFields(t *testing.T) {
+	config := setupTestConfig(t)
+	rName := "tf-test-" + acctest.RandStringFromCharSet(8, acctest.CharSetAlphaNum)
+
+	testAccPreservesUnmanagedField(
+		t, config,
+		testAccGroupResourceConfig(rName, "Test Group"),
+		testAccGroupResourceConfig(rName, "Updated Group"),
+		unmanagedField[casdoorsdk.Group]{
+			id:     "built-in/" + rName,
+			get:    (*casdoorsdk.Client).GetGroup,
+			update: (*casdoorsdk.Client).UpdateGroup,
+			set:    func(g *casdoorsdk.Group) { g.Properties = map[string]string{"team": "iam"} },
+			kept:   func(g *casdoorsdk.Group) bool { return g.Properties["team"] == "iam" },
+		},
+	)
 }
 
 func testAccGroupResourceConfig(name, displayName string) string {

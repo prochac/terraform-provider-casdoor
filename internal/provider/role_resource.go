@@ -141,7 +141,10 @@ func (r *RoleResource) Configure(_ context.Context, req resource.ConfigureReques
 	r.client = client
 }
 
-func rolePlanToSDK(ctx context.Context, plan RoleResourceModel, createdTime string) (*casdoorsdk.Role, diag.Diagnostics) {
+// rolePlanToSDK applies a RoleResourceModel onto role, leaving fields the
+// provider does not manage untouched. Update passes the role fetched from the
+// server, because Casdoor overwrites every column on update.
+func rolePlanToSDK(ctx context.Context, role *casdoorsdk.Role, plan RoleResourceModel, createdTime string) diag.Diagnostics {
 	var diags diag.Diagnostics
 
 	users, d := stringListToSDK(ctx, plan.Users)
@@ -153,18 +156,18 @@ func rolePlanToSDK(ctx context.Context, plan RoleResourceModel, createdTime stri
 	domains, d := stringListToSDK(ctx, plan.Domains)
 	diags.Append(d...)
 
-	return &casdoorsdk.Role{
-		Owner:       plan.Owner.ValueString(),
-		Name:        plan.Name.ValueString(),
-		CreatedTime: createdTime,
-		DisplayName: plan.DisplayName.ValueString(),
-		Description: plan.Description.ValueString(),
-		Users:       users,
-		Groups:      groups,
-		Roles:       roles,
-		Domains:     domains,
-		IsEnabled:   plan.IsEnabled.ValueBool(),
-	}, diags
+	role.Owner = plan.Owner.ValueString()
+	role.Name = plan.Name.ValueString()
+	role.CreatedTime = createdTime
+	role.DisplayName = plan.DisplayName.ValueString()
+	role.Description = plan.Description.ValueString()
+	role.Users = users
+	role.Groups = groups
+	role.Roles = roles
+	role.Domains = domains
+	role.IsEnabled = plan.IsEnabled.ValueBool()
+
+	return diags
 }
 
 func (r *RoleResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -180,7 +183,8 @@ func (r *RoleResource) Create(ctx context.Context, req resource.CreateRequest, r
 		createdTime = time.Now().UTC().Format(time.RFC3339)
 	}
 
-	role, diags := rolePlanToSDK(ctx, plan, createdTime)
+	role := &casdoorsdk.Role{}
+	diags := rolePlanToSDK(ctx, role, plan, createdTime)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -274,7 +278,24 @@ func (r *RoleResource) Update(ctx context.Context, req resource.UpdateRequest, r
 		return
 	}
 
-	role, diags := rolePlanToSDK(ctx, plan, plan.CreatedTime.ValueString())
+	id := plan.Owner.ValueString() + "/" + plan.Name.ValueString()
+	role, err := r.client.GetRole(id)
+	if err != nil {
+		resp.Diagnostics.AddError(
+			"Error Reading Role",
+			fmt.Sprintf("Could not read role %q before update: %s", id, err),
+		)
+		return
+	}
+	if role == nil {
+		resp.Diagnostics.AddError(
+			"Error Reading Role",
+			fmt.Sprintf("Role %q not found before update", id),
+		)
+		return
+	}
+
+	diags := rolePlanToSDK(ctx, role, plan, plan.CreatedTime.ValueString())
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return

@@ -387,42 +387,45 @@ func (r *SyncerResource) tableColumnsFromSDK(ctx context.Context, columns []*cas
 	return result, nil
 }
 
-func syncerPlanToSDK(ctx context.Context, plan SyncerResourceModel, createdTime string) (*casdoorsdk.Syncer, diag.Diagnostics) {
+// syncerPlanToSDK applies a SyncerResourceModel onto syncer, leaving fields the
+// provider does not manage untouched. Update passes the syncer fetched from the
+// server, because Casdoor overwrites every column on update.
+func syncerPlanToSDK(ctx context.Context, syncer *casdoorsdk.Syncer, plan SyncerResourceModel, createdTime string) diag.Diagnostics {
 	var diags diag.Diagnostics
 
 	tableColumns, err := syncerTableColumnsToSDK(ctx, plan)
 	if err != nil {
 		diags.AddError("Error Converting Table Columns", err.Error())
-		return nil, diags
+		return diags
 	}
 
-	return &casdoorsdk.Syncer{
-		Owner:            plan.Owner.ValueString(),
-		Name:             plan.Name.ValueString(),
-		CreatedTime:      createdTime,
-		Organization:     plan.Organization.ValueString(),
-		Type:             plan.Type.ValueString(),
-		Host:             plan.Host.ValueString(),
-		Port:             int(plan.Port.ValueInt64()),
-		User:             plan.User.ValueString(),
-		Password:         plan.Password.ValueString(),
-		DatabaseType:     plan.DatabaseType.ValueString(),
-		SslMode:          plan.SslMode.ValueString(),
-		SshType:          plan.SshType.ValueString(),
-		SshHost:          plan.SshHost.ValueString(),
-		SshPort:          int(plan.SshPort.ValueInt64()),
-		SshUser:          plan.SshUser.ValueString(),
-		SshPassword:      plan.SshPassword.ValueString(),
-		Cert:             plan.Cert.ValueString(),
-		Database:         plan.Database.ValueString(),
-		Table:            plan.Table.ValueString(),
-		TableColumns:     tableColumns,
-		AffiliationTable: plan.AffiliationTable.ValueString(),
-		AvatarBaseUrl:    plan.AvatarBaseUrl.ValueString(),
-		SyncInterval:     int(plan.SyncInterval.ValueInt64()),
-		IsReadOnly:       plan.IsReadOnly.ValueBool(),
-		IsEnabled:        plan.IsEnabled.ValueBool(),
-	}, diags
+	syncer.Owner = plan.Owner.ValueString()
+	syncer.Name = plan.Name.ValueString()
+	syncer.CreatedTime = createdTime
+	syncer.Organization = plan.Organization.ValueString()
+	syncer.Type = plan.Type.ValueString()
+	syncer.Host = plan.Host.ValueString()
+	syncer.Port = int(plan.Port.ValueInt64())
+	syncer.User = plan.User.ValueString()
+	syncer.Password = plan.Password.ValueString()
+	syncer.DatabaseType = plan.DatabaseType.ValueString()
+	syncer.SslMode = plan.SslMode.ValueString()
+	syncer.SshType = plan.SshType.ValueString()
+	syncer.SshHost = plan.SshHost.ValueString()
+	syncer.SshPort = int(plan.SshPort.ValueInt64())
+	syncer.SshUser = plan.SshUser.ValueString()
+	syncer.SshPassword = plan.SshPassword.ValueString()
+	syncer.Cert = plan.Cert.ValueString()
+	syncer.Database = plan.Database.ValueString()
+	syncer.Table = plan.Table.ValueString()
+	syncer.TableColumns = tableColumns
+	syncer.AffiliationTable = plan.AffiliationTable.ValueString()
+	syncer.AvatarBaseUrl = plan.AvatarBaseUrl.ValueString()
+	syncer.SyncInterval = int(plan.SyncInterval.ValueInt64())
+	syncer.IsReadOnly = plan.IsReadOnly.ValueBool()
+	syncer.IsEnabled = plan.IsEnabled.ValueBool()
+
+	return diags
 }
 
 func (r *SyncerResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -438,7 +441,8 @@ func (r *SyncerResource) Create(ctx context.Context, req resource.CreateRequest,
 		createdTime = time.Now().UTC().Format(time.RFC3339)
 	}
 
-	syncer, diags := syncerPlanToSDK(ctx, plan, createdTime)
+	syncer := &casdoorsdk.Syncer{}
+	diags := syncerPlanToSDK(ctx, syncer, plan, createdTime)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -547,7 +551,24 @@ func (r *SyncerResource) Update(ctx context.Context, req resource.UpdateRequest,
 		return
 	}
 
-	syncer, diags := syncerPlanToSDK(ctx, plan, plan.CreatedTime.ValueString())
+	id := plan.Owner.ValueString() + "/" + plan.Name.ValueString()
+	syncer, err := r.client.GetSyncer(id)
+	if err != nil {
+		resp.Diagnostics.AddError(
+			"Error Reading Syncer",
+			fmt.Sprintf("Could not read syncer %q before update: %s", id, err),
+		)
+		return
+	}
+	if syncer == nil {
+		resp.Diagnostics.AddError(
+			"Error Reading Syncer",
+			fmt.Sprintf("Syncer %q not found before update", id),
+		)
+		return
+	}
+
+	diags := syncerPlanToSDK(ctx, syncer, plan, plan.CreatedTime.ValueString())
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return

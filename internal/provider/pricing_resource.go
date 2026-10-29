@@ -160,31 +160,34 @@ func (r *PricingResource) Configure(_ context.Context, req resource.ConfigureReq
 	r.client = client
 }
 
-func pricingPlanToSDK(ctx context.Context, plan PricingResourceModel, createdTime string) (*casdoorsdk.Pricing, diag.Diagnostics) {
+// pricingPlanToSDK applies a PricingResourceModel onto pricing, leaving fields
+// the provider does not manage untouched. Update passes the pricing fetched
+// from the server, because Casdoor overwrites every column on update.
+func pricingPlanToSDK(ctx context.Context, pricing *casdoorsdk.Pricing, plan PricingResourceModel, createdTime string) diag.Diagnostics {
 	plans, diags := stringListToSDK(ctx, plan.Plans)
 	if diags.HasError() {
-		return nil, diags
+		return diags
 	}
 
 	users, d := stringListToSDK(ctx, plan.Users)
 	diags.Append(d...)
 	if diags.HasError() {
-		return nil, diags
+		return diags
 	}
 
-	return &casdoorsdk.Pricing{
-		Owner:         plan.Owner.ValueString(),
-		Name:          plan.Name.ValueString(),
-		CreatedTime:   createdTime,
-		DisplayName:   plan.DisplayName.ValueString(),
-		Description:   plan.Description.ValueString(),
-		Plans:         plans,
-		IsEnabled:     plan.IsEnabled.ValueBool(),
-		IsInviteOnly:  plan.IsInviteOnly.ValueBool(),
-		Users:         users,
-		TrialDuration: int(plan.TrialDuration.ValueInt64()),
-		Application:   plan.Application.ValueString(),
-	}, diags
+	pricing.Owner = plan.Owner.ValueString()
+	pricing.Name = plan.Name.ValueString()
+	pricing.CreatedTime = createdTime
+	pricing.DisplayName = plan.DisplayName.ValueString()
+	pricing.Description = plan.Description.ValueString()
+	pricing.Plans = plans
+	pricing.IsEnabled = plan.IsEnabled.ValueBool()
+	pricing.IsInviteOnly = plan.IsInviteOnly.ValueBool()
+	pricing.Users = users
+	pricing.TrialDuration = int(plan.TrialDuration.ValueInt64())
+	pricing.Application = plan.Application.ValueString()
+
+	return diags
 }
 
 func (r *PricingResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -200,7 +203,8 @@ func (r *PricingResource) Create(ctx context.Context, req resource.CreateRequest
 		createdTime = time.Now().UTC().Format(time.RFC3339)
 	}
 
-	pricing, diags := pricingPlanToSDK(ctx, plan, createdTime)
+	pricing := &casdoorsdk.Pricing{}
+	diags := pricingPlanToSDK(ctx, pricing, plan, createdTime)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -288,7 +292,24 @@ func (r *PricingResource) Update(ctx context.Context, req resource.UpdateRequest
 		return
 	}
 
-	pricing, diags := pricingPlanToSDK(ctx, plan, plan.CreatedTime.ValueString())
+	id := plan.Owner.ValueString() + "/" + plan.Name.ValueString()
+	pricing, err := r.client.GetPricing(id)
+	if err != nil {
+		resp.Diagnostics.AddError(
+			"Error Reading Pricing",
+			fmt.Sprintf("Could not read pricing %q before update: %s", id, err),
+		)
+		return
+	}
+	if pricing == nil {
+		resp.Diagnostics.AddError(
+			"Error Reading Pricing",
+			fmt.Sprintf("Pricing %q not found before update", id),
+		)
+		return
+	}
+
+	diags := pricingPlanToSDK(ctx, pricing, plan, plan.CreatedTime.ValueString())
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return

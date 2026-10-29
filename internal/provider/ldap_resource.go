@@ -193,13 +193,16 @@ func (r *LdapResource) Configure(_ context.Context, req resource.ConfigureReques
 	r.client = client
 }
 
-func ldapPlanToSDK(ctx context.Context, plan LdapResourceModel, createdTime, lastSync string) (*casdoorsdk.Ldap, diag.Diagnostics) {
+// ldapPlanToSDK applies a LdapResourceModel onto ldap, leaving fields the
+// provider does not manage untouched. Update passes the LDAP fetched from the
+// server, because Casdoor overwrites every column on update.
+func ldapPlanToSDK(ctx context.Context, ldap *casdoorsdk.Ldap, plan LdapResourceModel, createdTime, lastSync string) diag.Diagnostics {
 	var diags diag.Diagnostics
 
 	filterFields, d := stringListToSDK(ctx, plan.FilterFields)
 	diags.Append(d...)
 	if diags.HasError() {
-		return nil, diags
+		return diags
 	}
 
 	// Convert custom_attributes map to Go map.
@@ -208,31 +211,31 @@ func ldapPlanToSDK(ctx context.Context, plan LdapResourceModel, createdTime, las
 		customAttributes = make(map[string]string)
 		diags.Append(plan.CustomAttributes.ElementsAs(ctx, &customAttributes, false)...)
 		if diags.HasError() {
-			return nil, diags
+			return diags
 		}
 	}
 
-	return &casdoorsdk.Ldap{
-		Id:                  plan.Id.ValueString(),
-		Owner:               plan.Owner.ValueString(),
-		CreatedTime:         createdTime,
-		ServerName:          plan.ServerName.ValueString(),
-		Host:                plan.Host.ValueString(),
-		Port:                int(plan.Port.ValueInt64()),
-		EnableSsl:           plan.EnableSsl.ValueBool(),
-		AllowSelfSignedCert: plan.AllowSelfSignedCert.ValueBool(),
-		EnablePasswordReset: plan.EnablePasswordReset.ValueBool(),
-		Username:            plan.Username.ValueString(),
-		Password:            plan.Password.ValueString(),
-		BaseDn:              plan.BaseDn.ValueString(),
-		Filter:              plan.Filter.ValueString(),
-		FilterFields:        filterFields,
-		DefaultGroup:        plan.DefaultGroup.ValueString(),
-		PasswordType:        plan.PasswordType.ValueString(),
-		CustomAttributes:    customAttributes,
-		AutoSync:            int(plan.AutoSync.ValueInt64()),
-		LastSync:            lastSync,
-	}, diags
+	ldap.Id = plan.Id.ValueString()
+	ldap.Owner = plan.Owner.ValueString()
+	ldap.CreatedTime = createdTime
+	ldap.ServerName = plan.ServerName.ValueString()
+	ldap.Host = plan.Host.ValueString()
+	ldap.Port = int(plan.Port.ValueInt64())
+	ldap.EnableSsl = plan.EnableSsl.ValueBool()
+	ldap.AllowSelfSignedCert = plan.AllowSelfSignedCert.ValueBool()
+	ldap.EnablePasswordReset = plan.EnablePasswordReset.ValueBool()
+	ldap.Username = plan.Username.ValueString()
+	ldap.Password = plan.Password.ValueString()
+	ldap.BaseDn = plan.BaseDn.ValueString()
+	ldap.Filter = plan.Filter.ValueString()
+	ldap.FilterFields = filterFields
+	ldap.DefaultGroup = plan.DefaultGroup.ValueString()
+	ldap.PasswordType = plan.PasswordType.ValueString()
+	ldap.CustomAttributes = customAttributes
+	ldap.AutoSync = int(plan.AutoSync.ValueInt64())
+	ldap.LastSync = lastSync
+
+	return diags
 }
 
 func (r *LdapResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -248,7 +251,8 @@ func (r *LdapResource) Create(ctx context.Context, req resource.CreateRequest, r
 		createdTime = time.Now().UTC().Format(time.RFC3339)
 	}
 
-	ldap, diags := ldapPlanToSDK(ctx, plan, createdTime, "")
+	ldap := &casdoorsdk.Ldap{}
+	diags := ldapPlanToSDK(ctx, ldap, plan, createdTime, "")
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -364,7 +368,24 @@ func (r *LdapResource) Update(ctx context.Context, req resource.UpdateRequest, r
 		return
 	}
 
-	ldap, diags := ldapPlanToSDK(ctx, plan, plan.CreatedTime.ValueString(), plan.LastSync.ValueString())
+	id := plan.Owner.ValueString() + "/" + plan.Id.ValueString()
+	ldap, err := r.client.GetLdap(id)
+	if err != nil {
+		resp.Diagnostics.AddError(
+			"Error Reading LDAP",
+			fmt.Sprintf("Could not read LDAP %q before update: %s", id, err),
+		)
+		return
+	}
+	if ldap == nil {
+		resp.Diagnostics.AddError(
+			"Error Reading LDAP",
+			fmt.Sprintf("LDAP %q not found before update", id),
+		)
+		return
+	}
+
+	diags := ldapPlanToSDK(ctx, ldap, plan, plan.CreatedTime.ValueString(), plan.LastSync.ValueString())
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return

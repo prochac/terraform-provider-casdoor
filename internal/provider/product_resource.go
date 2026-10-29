@@ -242,43 +242,46 @@ func (r *ProductResource) Configure(_ context.Context, req resource.ConfigureReq
 	r.client = client
 }
 
-func productPlanToSDK(ctx context.Context, plan ProductResourceModel, createdTime string) (*casdoorsdk.Product, diag.Diagnostics) {
+// productPlanToSDK applies a ProductResourceModel onto product, leaving fields
+// the provider does not manage untouched. Update passes the product fetched
+// from the server, because Casdoor overwrites every column on update.
+func productPlanToSDK(ctx context.Context, product *casdoorsdk.Product, plan ProductResourceModel, createdTime string) diag.Diagnostics {
 	var diags diag.Diagnostics
 
 	providers, d := stringListToSDK(ctx, plan.Providers)
 	diags.Append(d...)
 	if diags.HasError() {
-		return nil, diags
+		return diags
 	}
 
 	rechargeOptions := make([]float64, 0)
 	if !plan.RechargeOptions.IsNull() && !plan.RechargeOptions.IsUnknown() {
 		diags.Append(plan.RechargeOptions.ElementsAs(ctx, &rechargeOptions, false)...)
 		if diags.HasError() {
-			return nil, diags
+			return diags
 		}
 	}
 
-	return &casdoorsdk.Product{
-		Owner:                 plan.Owner.ValueString(),
-		Name:                  plan.Name.ValueString(),
-		CreatedTime:           createdTime,
-		DisplayName:           plan.DisplayName.ValueString(),
-		Image:                 plan.Image.ValueString(),
-		Detail:                plan.Detail.ValueString(),
-		Description:           plan.Description.ValueString(),
-		Tag:                   plan.Tag.ValueString(),
-		Currency:              plan.Currency.ValueString(),
-		Price:                 plan.Price.ValueFloat64(),
-		Quantity:              int(plan.Quantity.ValueInt64()),
-		Sold:                  int(plan.Sold.ValueInt64()),
-		IsRecharge:            plan.IsRecharge.ValueBool(),
-		RechargeOptions:       rechargeOptions,
-		DisableCustomRecharge: plan.DisableCustomRecharge.ValueBool(),
-		SuccessUrl:            plan.SuccessUrl.ValueString(),
-		Providers:             providers,
-		State:                 plan.State.ValueString(),
-	}, diags
+	product.Owner = plan.Owner.ValueString()
+	product.Name = plan.Name.ValueString()
+	product.CreatedTime = createdTime
+	product.DisplayName = plan.DisplayName.ValueString()
+	product.Image = plan.Image.ValueString()
+	product.Detail = plan.Detail.ValueString()
+	product.Description = plan.Description.ValueString()
+	product.Tag = plan.Tag.ValueString()
+	product.Currency = plan.Currency.ValueString()
+	product.Price = plan.Price.ValueFloat64()
+	product.Quantity = int(plan.Quantity.ValueInt64())
+	product.Sold = int(plan.Sold.ValueInt64())
+	product.IsRecharge = plan.IsRecharge.ValueBool()
+	product.RechargeOptions = rechargeOptions
+	product.DisableCustomRecharge = plan.DisableCustomRecharge.ValueBool()
+	product.SuccessUrl = plan.SuccessUrl.ValueString()
+	product.Providers = providers
+	product.State = plan.State.ValueString()
+
+	return diags
 }
 
 func (r *ProductResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -377,7 +380,8 @@ func (r *ProductResource) Create(ctx context.Context, req resource.CreateRequest
 			createdTime = time.Now().UTC().Format(time.RFC3339)
 		}
 
-		product, diags := productPlanToSDK(ctx, plan, createdTime)
+		product := &casdoorsdk.Product{}
+		diags := productPlanToSDK(ctx, product, plan, createdTime)
 		resp.Diagnostics.Append(diags...)
 		if resp.Diagnostics.HasError() {
 			return
@@ -497,7 +501,24 @@ func (r *ProductResource) Update(ctx context.Context, req resource.UpdateRequest
 		return
 	}
 
-	product, diags := productPlanToSDK(ctx, plan, plan.CreatedTime.ValueString())
+	id := plan.Owner.ValueString() + "/" + plan.Name.ValueString()
+	product, err := r.client.GetProduct(id)
+	if err != nil {
+		resp.Diagnostics.AddError(
+			"Error Reading Product",
+			fmt.Sprintf("Could not read product %q before update: %s", id, err),
+		)
+		return
+	}
+	if product == nil {
+		resp.Diagnostics.AddError(
+			"Error Reading Product",
+			fmt.Sprintf("Product %q not found before update", id),
+		)
+		return
+	}
+
+	diags := productPlanToSDK(ctx, product, plan, plan.CreatedTime.ValueString())
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return

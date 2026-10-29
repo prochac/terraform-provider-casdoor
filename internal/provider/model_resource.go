@@ -113,15 +113,16 @@ func (r *ModelResource) Configure(_ context.Context, req resource.ConfigureReque
 	r.client = client
 }
 
-func modelPlanToSDK(plan ModelResourceModel, createdTime string) *casdoorsdk.Model {
-	return &casdoorsdk.Model{
-		Owner:       plan.Owner.ValueString(),
-		Name:        plan.Name.ValueString(),
-		CreatedTime: createdTime,
-		Description: plan.Description.ValueString(),
-		DisplayName: plan.DisplayName.ValueString(),
-		ModelText:   plan.ModelText.ValueString(),
-	}
+// modelPlanToSDK applies a ModelResourceModel onto model, leaving fields the
+// provider does not manage untouched. Update passes the model fetched from the
+// server, because Casdoor overwrites every column on update.
+func modelPlanToSDK(model *casdoorsdk.Model, plan ModelResourceModel, createdTime string) {
+	model.Owner = plan.Owner.ValueString()
+	model.Name = plan.Name.ValueString()
+	model.CreatedTime = createdTime
+	model.Description = plan.Description.ValueString()
+	model.DisplayName = plan.DisplayName.ValueString()
+	model.ModelText = plan.ModelText.ValueString()
 }
 
 func (r *ModelResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -137,7 +138,8 @@ func (r *ModelResource) Create(ctx context.Context, req resource.CreateRequest, 
 		createdTime = time.Now().UTC().Format(time.RFC3339)
 	}
 
-	model := modelPlanToSDK(plan, createdTime)
+	model := &casdoorsdk.Model{}
+	modelPlanToSDK(model, plan, createdTime)
 
 	ok, err := r.client.AddModel(model)
 	if sdkError(&resp.Diagnostics, ok, err, fmt.Sprintf("creating model %q", plan.Name.ValueString())) {
@@ -210,9 +212,26 @@ func (r *ModelResource) Update(ctx context.Context, req resource.UpdateRequest, 
 		return
 	}
 
-	model := modelPlanToSDK(plan, plan.CreatedTime.ValueString())
+	id := plan.Owner.ValueString() + "/" + plan.Name.ValueString()
+	model, err := r.client.GetModel(id)
+	if err != nil {
+		resp.Diagnostics.AddError(
+			"Error Reading Model",
+			fmt.Sprintf("Could not read model %q before update: %s", id, err),
+		)
+		return
+	}
+	if model == nil {
+		resp.Diagnostics.AddError(
+			"Error Reading Model",
+			fmt.Sprintf("Model %q not found before update", id),
+		)
+		return
+	}
 
-	_, err := r.client.UpdateModel(model)
+	modelPlanToSDK(model, plan, plan.CreatedTime.ValueString())
+
+	_, err = r.client.UpdateModel(model)
 	if err != nil {
 		resp.Diagnostics.AddError(
 			"Error Updating Model",

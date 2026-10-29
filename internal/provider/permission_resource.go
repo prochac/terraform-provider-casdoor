@@ -209,7 +209,11 @@ func (r *PermissionResource) Configure(_ context.Context, req resource.Configure
 	r.client = client
 }
 
-func permissionPlanToSDK(ctx context.Context, plan PermissionResourceModel, createdTime string) (*casdoorsdk.Permission, diag.Diagnostics) {
+// permissionPlanToSDK applies a PermissionResourceModel onto permission,
+// leaving fields the provider does not manage untouched. Update passes the
+// permission fetched from the server, because Casdoor overwrites every column
+// on update.
+func permissionPlanToSDK(ctx context.Context, permission *casdoorsdk.Permission, plan PermissionResourceModel, createdTime string) diag.Diagnostics {
 	var diags diag.Diagnostics
 
 	users, d := stringListToSDK(ctx, plan.Users)
@@ -225,28 +229,28 @@ func permissionPlanToSDK(ctx context.Context, plan PermissionResourceModel, crea
 	actions, d := stringListToSDK(ctx, plan.Actions)
 	diags.Append(d...)
 
-	return &casdoorsdk.Permission{
-		Owner:        plan.Owner.ValueString(),
-		Name:         plan.Name.ValueString(),
-		CreatedTime:  createdTime,
-		DisplayName:  plan.DisplayName.ValueString(),
-		Description:  plan.Description.ValueString(),
-		Users:        users,
-		Groups:       groups,
-		Roles:        roles,
-		Domains:      domains,
-		Model:        plan.Model.ValueString(),
-		Adapter:      plan.Adapter.ValueString(),
-		ResourceType: plan.ResourceType.ValueString(),
-		Resources:    resources,
-		Actions:      actions,
-		Effect:       plan.Effect.ValueString(),
-		IsEnabled:    plan.IsEnabled.ValueBool(),
-		Submitter:    plan.Submitter.ValueString(),
-		Approver:     plan.Approver.ValueString(),
-		ApproveTime:  plan.ApproveTime.ValueString(),
-		State:        plan.State.ValueString(),
-	}, diags
+	permission.Owner = plan.Owner.ValueString()
+	permission.Name = plan.Name.ValueString()
+	permission.CreatedTime = createdTime
+	permission.DisplayName = plan.DisplayName.ValueString()
+	permission.Description = plan.Description.ValueString()
+	permission.Users = users
+	permission.Groups = groups
+	permission.Roles = roles
+	permission.Domains = domains
+	permission.Model = plan.Model.ValueString()
+	permission.Adapter = plan.Adapter.ValueString()
+	permission.ResourceType = plan.ResourceType.ValueString()
+	permission.Resources = resources
+	permission.Actions = actions
+	permission.Effect = plan.Effect.ValueString()
+	permission.IsEnabled = plan.IsEnabled.ValueBool()
+	permission.Submitter = plan.Submitter.ValueString()
+	permission.Approver = plan.Approver.ValueString()
+	permission.ApproveTime = plan.ApproveTime.ValueString()
+	permission.State = plan.State.ValueString()
+
+	return diags
 }
 
 func (r *PermissionResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -262,7 +266,8 @@ func (r *PermissionResource) Create(ctx context.Context, req resource.CreateRequ
 		createdTime = time.Now().UTC().Format(time.RFC3339)
 	}
 
-	permission, diags := permissionPlanToSDK(ctx, plan, createdTime)
+	permission := &casdoorsdk.Permission{}
+	diags := permissionPlanToSDK(ctx, permission, plan, createdTime)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -372,7 +377,24 @@ func (r *PermissionResource) Update(ctx context.Context, req resource.UpdateRequ
 		return
 	}
 
-	permission, diags := permissionPlanToSDK(ctx, plan, plan.CreatedTime.ValueString())
+	id := plan.Owner.ValueString() + "/" + plan.Name.ValueString()
+	permission, err := r.client.GetPermission(id)
+	if err != nil {
+		resp.Diagnostics.AddError(
+			"Error Reading Permission",
+			fmt.Sprintf("Could not read permission %q before update: %s", id, err),
+		)
+		return
+	}
+	if permission == nil {
+		resp.Diagnostics.AddError(
+			"Error Reading Permission",
+			fmt.Sprintf("Permission %q not found before update", id),
+		)
+		return
+	}
+
+	diags := permissionPlanToSDK(ctx, permission, plan, plan.CreatedTime.ValueString())
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return

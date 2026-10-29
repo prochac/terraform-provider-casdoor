@@ -150,20 +150,21 @@ func (r *CertResource) Configure(_ context.Context, req resource.ConfigureReques
 	r.client = client
 }
 
-func certPlanToSDK(plan CertResourceModel, createdTime string) *casdoorsdk.Cert {
-	return &casdoorsdk.Cert{
-		Owner:           plan.Owner.ValueString(),
-		Name:            plan.Name.ValueString(),
-		CreatedTime:     createdTime,
-		DisplayName:     plan.DisplayName.ValueString(),
-		Scope:           plan.Scope.ValueString(),
-		Type:            plan.Type.ValueString(),
-		CryptoAlgorithm: plan.CryptoAlgorithm.ValueString(),
-		BitSize:         int(plan.BitSize.ValueInt64()),
-		ExpireInYears:   int(plan.ExpireInYears.ValueInt64()),
-		Certificate:     plan.Certificate.ValueString(),
-		PrivateKey:      plan.PrivateKey.ValueString(),
-	}
+// certPlanToSDK applies a CertResourceModel onto cert, leaving fields the
+// provider does not manage untouched. Update passes the certificate fetched
+// from the server, because Casdoor overwrites every column on update.
+func certPlanToSDK(cert *casdoorsdk.Cert, plan CertResourceModel, createdTime string) {
+	cert.Owner = plan.Owner.ValueString()
+	cert.Name = plan.Name.ValueString()
+	cert.CreatedTime = createdTime
+	cert.DisplayName = plan.DisplayName.ValueString()
+	cert.Scope = plan.Scope.ValueString()
+	cert.Type = plan.Type.ValueString()
+	cert.CryptoAlgorithm = plan.CryptoAlgorithm.ValueString()
+	cert.BitSize = int(plan.BitSize.ValueInt64())
+	cert.ExpireInYears = int(plan.ExpireInYears.ValueInt64())
+	cert.Certificate = plan.Certificate.ValueString()
+	cert.PrivateKey = plan.PrivateKey.ValueString()
 }
 
 func (r *CertResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -195,7 +196,8 @@ func (r *CertResource) Create(ctx context.Context, req resource.CreateRequest, r
 		createdTime = time.Now().UTC().Format(time.RFC3339)
 	}
 
-	cert := certPlanToSDK(plan, createdTime)
+	cert := &casdoorsdk.Cert{}
+	certPlanToSDK(cert, plan, createdTime)
 
 	ok, err := r.client.AddCert(cert)
 	if sdkError(&resp.Diagnostics, ok, err, fmt.Sprintf("creating certificate %q", plan.Name.ValueString())) {
@@ -279,7 +281,24 @@ func (r *CertResource) Update(ctx context.Context, req resource.UpdateRequest, r
 		return
 	}
 
-	cert := certPlanToSDK(plan, plan.CreatedTime.ValueString())
+	id := plan.Owner.ValueString() + "/" + plan.Name.ValueString()
+	cert, err := r.client.GetCert(id)
+	if err != nil {
+		resp.Diagnostics.AddError(
+			"Error Reading Certificate",
+			fmt.Sprintf("Could not read certificate %q before update: %s", id, err),
+		)
+		return
+	}
+	if cert == nil {
+		resp.Diagnostics.AddError(
+			"Error Reading Certificate",
+			fmt.Sprintf("Certificate %q not found before update", id),
+		)
+		return
+	}
+
+	certPlanToSDK(cert, plan, plan.CreatedTime.ValueString())
 
 	ok, err := r.client.UpdateCert(cert)
 	if sdkError(&resp.Diagnostics, ok, err, fmt.Sprintf("updating certificate %q", plan.Name.ValueString())) {

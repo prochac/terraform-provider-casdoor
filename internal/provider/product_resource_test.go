@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/casdoor/casdoor-go-sdk/casdoorsdk"
 	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 )
@@ -65,6 +66,26 @@ func TestAccProductResource_import(t *testing.T) {
 			},
 		},
 	})
+}
+
+// TestAccProductResource_preservesUnmanagedFields guards against Update
+// resetting fields the provider does not manage.
+func TestAccProductResource_preservesUnmanagedFields(t *testing.T) {
+	config := setupTestConfig(t)
+	rName := "tf-test-" + acctest.RandStringFromCharSet(8, acctest.CharSetAlphaNum)
+
+	testAccPreservesUnmanagedField(
+		t, config,
+		testAccProductResourceConfig(rName, "Test Product", "9.99"),
+		testAccProductResourceConfig(rName, "Updated Product", "19.99"),
+		unmanagedField[casdoorsdk.Product]{
+			id:     "built-in/" + rName,
+			get:    (*casdoorsdk.Client).GetProduct,
+			update: (*casdoorsdk.Client).UpdateProduct,
+			set:    func(p *casdoorsdk.Product) { p.Properties = map[string]string{"sku": "tf-1"} },
+			kept:   func(p *casdoorsdk.Product) bool { return p.Properties["sku"] == "tf-1" },
+		},
+	)
 }
 
 func testAccProductResourceConfig(name, displayName, price string) string {

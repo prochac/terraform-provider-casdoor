@@ -9,7 +9,6 @@ import (
 	"github.com/casdoor/casdoor-go-sdk/casdoorsdk"
 	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
-	"github.com/hashicorp/terraform-plugin-testing/terraform"
 )
 
 // TestCasdoorSDKClient tests the Casdoor SDK client directly to verify connectivity.
@@ -167,47 +166,23 @@ func TestAccOrganizationResource_import(t *testing.T) {
 }
 
 // TestAccOrganizationResource_preservesUnmanagedFields guards against Update
-// resetting fields the provider does not manage: Casdoor writes every column
-// on update, so anything missing from the request would be zeroed.
+// resetting fields the provider does not manage.
 func TestAccOrganizationResource_preservesUnmanagedFields(t *testing.T) {
 	config := setupTestConfig(t)
-	client := testSDKClient(config)
 	rName := "tf-test-" + acctest.RandStringFromCharSet(8, acctest.CharSetAlphaNum)
 
-	resource.Test(t, resource.TestCase{
-		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(config),
-		Steps: []resource.TestStep{
-			{
-				Config: testAccProviderConfig(config) + testAccOrganizationResourceConfig(rName, "Test Organization"),
-			},
-			{
-				PreConfig: func() {
-					org, err := client.GetOrganization(rName)
-					if err != nil || org == nil {
-						t.Fatalf("Failed to get organization %q: %v", rName, err)
-					}
-					org.TokenRetentionDays = 42
-					if ok, err := client.UpdateOrganization(org); err != nil || !ok {
-						t.Fatalf("Failed to set tokenRetentionDays out of band: ok=%v err=%v", ok, err)
-					}
-				},
-				Config: testAccProviderConfig(config) + testAccOrganizationResourceConfig(rName, "Updated Organization"),
-				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestCheckResourceAttr("casdoor_organization.test", "display_name", "Updated Organization"),
-					func(*terraform.State) error {
-						org, err := client.GetOrganization(rName)
-						if err != nil || org == nil {
-							return fmt.Errorf("get organization %q: %v", rName, err)
-						}
-						if org.TokenRetentionDays != 42 {
-							return fmt.Errorf("tokenRetentionDays was reset by the update: got %d", org.TokenRetentionDays)
-						}
-						return nil
-					},
-				),
-			},
+	testAccPreservesUnmanagedField(
+		t, config,
+		testAccOrganizationResourceConfig(rName, "Test Organization"),
+		testAccOrganizationResourceConfig(rName, "Updated Organization"),
+		unmanagedField[casdoorsdk.Organization]{
+			id:     "admin/" + rName,
+			get:    (*casdoorsdk.Client).GetOrganization,
+			update: (*casdoorsdk.Client).UpdateOrganization,
+			set:    func(o *casdoorsdk.Organization) { o.TokenRetentionDays = 42 },
+			kept:   func(o *casdoorsdk.Organization) bool { return o.TokenRetentionDays == 42 },
 		},
-	})
+	)
 }
 
 func testAccOrganizationResourceConfig(name, displayName string) string {
