@@ -6,7 +6,8 @@ description: |-
   Compatibility
   | Provider | Casdoor server | Tested against |
   | --- | --- | --- |
-  | >= v0.1.0 | >= 3.0.0 (incl. 4.x) | 3.0.0 and 4.23.0 |
+  | >= v0.2.0 | >= 3.0.0 (incl. 4.x) | 3.0.0, 3.153.0, 4.29.0 and 4.35.0 |
+  | v0.1.0 | 3.x | 3.0.0 and 3.153.0 |
   | <= v0.0.13 | pre-3.x schema | — |
   Casdoor 3.0.0 changed several object schemas. This provider targets the 3.x
   schema: attributes that earlier releases exposed but that no longer exist
@@ -16,11 +17,15 @@ description: |-
   Casdoor 4.x keeps the 3.x object schemas, adding fields to some of them, and
   changes a few API behaviours that the provider handles, such as looking LDAP
   servers up by owner: import them as owner/id. Settings added in 4.x
-  are attributes marked "(Casdoor 4.x)"; 3.x servers do not store them, so
-  leave them unset there.
-  The acceptance suite runs as a CI matrix against both the lowest and highest
-  supported server versions, so the range above is verified at its boundaries.
-  Versions between them are expected to work but are not individually exercised.
+  are attributes marked "(Casdoor 4.x)". 3.x servers do not store them, so leave
+  them unset there. When one is not configured, the provider keeps the value the
+  server has; removing one from the configuration does not reset it.
+  Some settings need a Casdoor commercial or enterprise license on newer servers.
+  Without one, Casdoor 4.29.0 and 4.35.0 reject enable_exclusive_signin, a
+  second casdoor_syncer, a syncer of type Keycloak and ABAC
+  models and permissions. The acceptance tests run without a license.
+  The acceptance suite runs as a CI matrix against the versions above. Versions
+  between them are expected to work but are not individually exercised.
   Authentication
   The provider supports two authentication methods:
   1. OAuth Application Credentials (recommended for production)
@@ -61,7 +66,8 @@ The Casdoor provider allows you to manage Casdoor resources.
 
 | Provider | Casdoor server | Tested against |
 | --- | --- | --- |
-| >= v0.1.0 | >= 3.0.0 (incl. 4.x) | 3.0.0 and 4.23.0 |
+| >= v0.2.0 | >= 3.0.0 (incl. 4.x) | 3.0.0, 3.153.0, 4.29.0 and 4.35.0 |
+| v0.1.0 | 3.x | 3.0.0 and 3.153.0 |
 | <= v0.0.13 | pre-3.x schema | — |
 
 Casdoor 3.0.0 changed several object schemas. This provider targets the 3.x
@@ -73,12 +79,17 @@ change for configurations that set them.
 Casdoor 4.x keeps the 3.x object schemas, adding fields to some of them, and
 changes a few API behaviours that the provider handles, such as looking LDAP
 servers up by owner: import them as `owner/id`. Settings added in 4.x
-are attributes marked "(Casdoor 4.x)"; 3.x servers do not store them, so
-leave them unset there.
+are attributes marked "(Casdoor 4.x)". 3.x servers do not store them, so leave
+them unset there. When one is not configured, the provider keeps the value the
+server has; removing one from the configuration does not reset it.
 
-The acceptance suite runs as a CI matrix against both the lowest and highest
-supported server versions, so the range above is verified at its boundaries.
-Versions between them are expected to work but are not individually exercised.
+Some settings need a Casdoor commercial or enterprise license on newer servers.
+Without one, Casdoor 4.29.0 and 4.35.0 reject `enable_exclusive_signin`, a
+second `casdoor_syncer`, a syncer of type `Keycloak` and ABAC
+models and permissions. The acceptance tests run without a license.
+
+The acceptance suite runs as a CI matrix against the versions above. Versions
+between them are expected to work but are not individually exercised.
 
 ## Authentication
 

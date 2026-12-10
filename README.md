@@ -11,7 +11,7 @@ Organizations, Applications, Users, and Roles as Infrastructure as Code.
 
 - [OpenTofu](https://opentofu.org/) 1.11+
   or [Terraform](https://www.terraform.io/) 1.14+
-- [Go](https://golang.org/doc/install) 1.25+ (for development)
+- [Go](https://golang.org/doc/install) 1.26+ (for development)
 
 ## Installation
 
@@ -22,7 +22,7 @@ terraform {
   required_providers {
     casdoor = {
       source = "registry.terraform.io/prochac/casdoor"
-      # version = "0.1.0"
+      # version = "0.2.0"
     }
   }
 }
@@ -50,8 +50,7 @@ resource "casdoor_application" "app" {
   organization  = casdoor_organization.example_org.name
   name          = "crm-app"
   display_name  = "CRM System"
-  client_id     = "generated-id"
-  client_secret = "generated-secret"
+  client_id     = "crm-app" # optional, generated when omitted
   redirect_uris = [
     "https://callback.example.com"
   ]
@@ -85,10 +84,11 @@ tofu state show -show-sensitive casdoor_organization.built-in > built-in.tf
 
 You may need to remove read-only attributes, like `created_time`.
 
-> [!WARNING]  
-> When used Go SDK is outdated, it may remove some attributes it isn't aware
-> of. Because the Casdoor API uses `POST /api/update-{resource}` endpoints that
-> just replace the data in-place. This removal won't be shown in the plan.
+> [!NOTE]  
+> Casdoor's `POST /api/update-{resource}` endpoints replace the whole object.
+> The provider reads the object first and sends back what your configuration
+> does not mention, including fields newer than the Go SDK it uses. Attributes
+> that have a default in the provider docs are still set to it.
 
 Or you can use the script located in [examples/import](examples/import)
 
