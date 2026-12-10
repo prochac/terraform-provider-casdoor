@@ -1,43 +1,65 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
-Supports Casdoor 4.x. The pinned test server moves to 4.23.0, and CI tests
-3.0.0 and 4.23.0.
+Supports Casdoor 4.x. Tested with 3.0.0, 3.153.0, 4.29.0 and 4.35.0.
+
+UPGRADE NOTES:
+
+State written by 0.1.0 plans without changes. No attribute was removed, renamed
+or made required. Four things behave differently:
+
+* `casdoor_user`: a plaintext `password` with `password_type` set is now hashed
+  when the user is created. 0.1.0 stored it as it was, so the user could not
+  sign in. Creating a user fails when `password_type` is not the organization's
+  password type, unless `password` is a hash, see below.
+* `casdoor_user`: changing `password` now changes it on Casdoor 3.x as well,
+  where 0.1.0 did so only in the state. Passwords changed in the configuration
+  while on 0.1.0 are not applied until they change again.
+* `casdoor_user`: a hashed `password` is still stored as it is when the user is
+  created, but only for `password_type` `bcrypt` and `argon2id`. Hashes of other
+  types cannot be told from a plaintext password and are hashed again. Changing
+  `password` to a hash on an existing user now fails at plan time.
+* Every update sends one or two more read requests to Casdoor.
 
 BUG FIXES:
 
-* `casdoor_user`: the configured `password` was stored unhashed when
-  `password_type` was set, so the user could not sign in with it. The password
-  is now always sent as plaintext for Casdoor to hash with the organization's
-  password type, and `password_type` is read back from the server, so it no
-  longer has to be declared to avoid a perpetual diff.
-* `casdoor_user`: an update no longer resends an unchanged `password`.
-  Casdoor 4.18.0+ rejected it with "The new password must be different from
-  your current password", failing every update of a user with a password. The
-  first apply after an import, which does not know the password, keeps a
-  password the user already has.
-* `casdoor_user`: changing `password` had no effect on Casdoor 3.x, whose
-  update-user API ignores the password. It is now set through the set-password
-  API, and `password_type`, `password_salt` and `last_change_password_time`
-  are read back after it.
-* `casdoor_user`: an update no longer clears `last_change_password_time`.
+* All resources: an update no longer resets fields that the provider has no
+  attribute for, including fields the Casdoor SDK does not know. Casdoor
+  overwrites the whole object on update, so 0.1.0 cleared, for example, an
+  application's `disableSelfSignup` or a webhook's `maxRetries`.
+* `casdoor_cert`: updating an imported certificate without `certificate` and
+  `private_key` in the configuration made Casdoor generate a new key pair,
+  which invalidated every token signed with the old one.
+* `casdoor_user`: an update no longer sets an unconfigured `ranking` to 0, and
+  no longer clears an unconfigured `avatar` or `last_change_password_time`.
+* `casdoor_user`: an update no longer resends an unchanged `password`. Casdoor
+  4.18.0+ rejected it with "The new password must be different from your current
+  password", failing every update of a user with a password. The first apply
+  after an import, which does not know the password, keeps a password the user
+  already has.
+* `casdoor_user`: `password_type` is read back from the server, so a user with a
+  `password` no longer shows a change on every plan without it.
+* `casdoor_webhook`: a webhook with an `organization` can be deleted. Casdoor
+  matches the organization too and deleted nothing.
 * `casdoor_ldap`: import accepts `owner/id`. A bare `id` now defaults the owner
   to the provider's `organization_name`; Casdoor 4.x looks LDAP servers up by
   owner, so importing by `id` alone failed.
 
 DEPRECATIONS:
 
-* `casdoor_user`: configuring `password_type` is deprecated. Casdoor sets it to
-  the organization's password type when it hashes `password`. A configured
-  value that differs now fails with an explanation instead of an inconsistent
-  result, and changing it without changing `password` fails at plan time.
+* `casdoor_user`: `password_type`, except to create a user with a hashed
+  password. Casdoor sets it to the organization's password type when it hashes
+  `password`. Changing it without changing `password` fails at plan time.
 
 ENHANCEMENTS:
 
-* Updated `casdoor-go-sdk` to v1.59.0.
-* Settings added in Casdoor 4.x are now attributes. Previously every update
-  reset them to their zero values, discarding anything set in the 4.x console:
+* `casdoor_application`: `client_id` can now be set in configuration. Casdoor
+  still generates one when it is omitted. Changing it updates the application
+  in place, and removing it keeps the current one.
+  ([#1](https://github.com/prochac/terraform-provider-casdoor/issues/1))
+* Settings added in Casdoor 4.x are now attributes. One that is not configured
+  keeps the value set in the Casdoor console:
   * `casdoor_application`: `logo_dark`, `max_sessions`,
     `saml_single_logout_url`, `token_group_format`
   * `casdoor_group`: `gid_number`
@@ -48,9 +70,18 @@ ENHANCEMENTS:
   * `casdoor_provider`: `require_message_authenticator`
   * `casdoor_token`: `id_token`, `id_token_hash`, `session_id`
   * `casdoor_user`: `uid_number`, and `oidc` in `social_logins`
-* `casdoor_application`: `client_id` can now be set in configuration. Casdoor
-  still generates one when it is omitted. Changing it updates the application
-  in place. ([#1](https://github.com/prochac/terraform-provider-casdoor/issues/1))
+* Updated `casdoor-go-sdk` to v1.63.0 and the other dependencies. Building the
+  provider needs Go 1.26.
+
+KNOWN ISSUES:
+
+* Without a license, Casdoor 4.29.0 and 4.35.0 reject
+  `enable_exclusive_signin = true`, a second `casdoor_syncer`, a syncer of type
+  `Keycloak` and a new ABAC `casdoor_model`. Where `enable_exclusive_signin` was
+  already on, they also reject every other update of that application or
+  organization.
+* `casdoor_application`: an attribute omitted from a `signup_items` entry shows
+  a change on every plan, as in 0.1.0. Set it to `""` or `false`.
 
 ## 0.1.0
 
