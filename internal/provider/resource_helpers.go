@@ -8,6 +8,7 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
@@ -60,6 +61,100 @@ func (v notEmptyString) ValidateString(ctx context.Context, req validator.String
 // null when the state predates it, and otherwise has the prior value.
 func isConfigured(value attr.Value) bool {
 	return !value.IsNull() && !value.IsUnknown()
+}
+
+// maskedSecret is what Casdoor returns instead of a secret. In an update it
+// means that the secret is unchanged.
+const maskedSecret = "***"
+
+// secretDescription ends the description of attributes with secretDefault.
+const secretDescription = "Casdoor does not return it, so a change made outside Terraform does not show in the plan. " +
+	"One set outside Terraform is kept while this is omitted. " +
+	"An empty string clears it, and so does removing a configured one."
+
+// secretDefault plans an optional secret that the configuration leaves out.
+//
+// The state holds null for a secret the server has and Terraform does not know,
+// such as one set in the Casdoor console or on an imported object. It stays
+// null, which makes the update keep the secret. Anything else is planned empty,
+// so removing a secret from the configuration clears it. An explicitly empty
+// secret differs from null, so that the plan shows it clearing the server's.
+type secretDefault struct{}
+
+func (secretDefault) Description(context.Context) string {
+	return "keeps a secret set outside Terraform"
+}
+
+func (m secretDefault) MarkdownDescription(ctx context.Context) string {
+	return m.Description(ctx)
+}
+
+func (secretDefault) PlanModifyString(_ context.Context, req planmodifier.StringRequest, resp *planmodifier.StringResponse) {
+	if !req.ConfigValue.IsNull() {
+		return
+	}
+
+	if !req.State.Raw.IsNull() && req.StateValue.IsNull() {
+		resp.PlanValue = types.StringNull()
+	} else {
+		resp.PlanValue = types.StringValue("")
+	}
+}
+
+// readSecret returns the state of a secret that Casdoor may have masked: the
+// value in the state, or null if the server has one that the state lacks.
+func readSecret(state types.String, server string) types.String {
+	if server != maskedSecret {
+		return types.StringValue(server)
+	}
+	if state.ValueString() == "" || state.ValueString() == maskedSecret {
+		return types.StringNull()
+	}
+
+	return state
+}
+
+// secretToSDK returns the secret to send for a planned one, given the state
+// before the update and the possibly masked secret the server has.
+func secretToSDK(server string, plan, state types.String) string {
+	if !isConfigured(plan) {
+		return server
+	}
+	// The state was not refreshed since the secret was set outside Terraform,
+	// so the plan could not show that it would be cleared.
+	if plan.ValueString() == "" && plan.Equal(state) && server == maskedSecret {
+		return server
+	}
+
+	return plan.ValueString()
+}
+
+// itemsByKey holds the entries of a nested list that the server has, by their
+// natural key. Updates build the planned entries on top of them, because
+// Casdoor replaces the list and would reset the fields without an attribute.
+type itemsByKey[T any] map[string][]*T
+
+func newItemsByKey[T any](items []*T, key func(*T) string) itemsByKey[T] {
+	m := make(itemsByKey[T], len(items))
+	for _, item := range items {
+		if item != nil {
+			m[key(item)] = append(m[key(item)], item)
+		}
+	}
+
+	return m
+}
+
+// take returns a copy of the server's entry with the key, or an empty entry if
+// it has none. Entries with the same key are handed out in their order.
+func (m itemsByKey[T]) take(key string) *T {
+	item := new(T)
+	if items := m[key]; len(items) > 0 {
+		*item = *items[0]
+		m[key] = items[1:]
+	}
+
+	return item
 }
 
 // resolveStringList returns a planned optional list as it must be stored after

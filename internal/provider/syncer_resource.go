@@ -150,11 +150,14 @@ func (r *SyncerResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 				Default:     stringdefault.StaticString(""),
 			},
 			"password": schema.StringAttribute{
-				Description: "The database password.",
-				Optional:    true,
-				Computed:    true,
-				Sensitive:   true,
-				Default:     stringdefault.StaticString(""),
+				Description: "The database password. " +
+					secretDescription,
+				Optional:  true,
+				Computed:  true,
+				Sensitive: true,
+				PlanModifiers: []planmodifier.String{
+					secretDefault{},
+				},
 			},
 			"database_type": schema.StringAttribute{
 				Description: "The database type (e.g., 'mysql', 'postgres').",
@@ -389,8 +392,8 @@ func (r *SyncerResource) tableColumnsFromSDK(ctx context.Context, columns []*cas
 
 // syncerPlanToSDK applies a SyncerResourceModel onto syncer, leaving fields the
 // provider does not manage untouched. Update passes the syncer fetched from the
-// server, because Casdoor overwrites every column on update.
-func syncerPlanToSDK(ctx context.Context, syncer *casdoorsdk.Syncer, plan SyncerResourceModel, createdTime string) diag.Diagnostics {
+// server, because Casdoor overwrites every column on update, and the prior state.
+func syncerPlanToSDK(ctx context.Context, syncer *casdoorsdk.Syncer, plan, prior SyncerResourceModel, createdTime string) diag.Diagnostics {
 	var diags diag.Diagnostics
 
 	tableColumns, err := syncerTableColumnsToSDK(ctx, plan)
@@ -407,7 +410,7 @@ func syncerPlanToSDK(ctx context.Context, syncer *casdoorsdk.Syncer, plan Syncer
 	syncer.Host = plan.Host.ValueString()
 	syncer.Port = int(plan.Port.ValueInt64())
 	syncer.User = plan.User.ValueString()
-	syncer.Password = plan.Password.ValueString()
+	syncer.Password = secretToSDK(syncer.Password, plan.Password, prior.Password)
 	syncer.DatabaseType = plan.DatabaseType.ValueString()
 	syncer.SslMode = plan.SslMode.ValueString()
 	syncer.SshType = plan.SshType.ValueString()
@@ -442,7 +445,7 @@ func (r *SyncerResource) Create(ctx context.Context, req resource.CreateRequest,
 	}
 
 	syncer := &casdoorsdk.Syncer{}
-	diags := syncerPlanToSDK(ctx, syncer, plan, createdTime)
+	diags := syncerPlanToSDK(ctx, syncer, plan, SyncerResourceModel{}, createdTime)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -509,20 +512,14 @@ func (r *SyncerResource) Read(ctx context.Context, req resource.ReadRequest, res
 	state.Host = types.StringValue(syncer.Host)
 	state.Port = types.Int64Value(int64(syncer.Port))
 	state.User = types.StringValue(syncer.User)
-	// Password is always masked by Casdoor API ("***"), preserve from state.
-	if syncer.Password != "***" {
-		state.Password = types.StringValue(syncer.Password)
-	}
+	state.Password = readSecret(state.Password, syncer.Password)
 	state.DatabaseType = types.StringValue(syncer.DatabaseType)
 	state.SslMode = types.StringValue(syncer.SslMode)
 	state.SshType = types.StringValue(syncer.SshType)
 	state.SshHost = types.StringValue(syncer.SshHost)
 	state.SshPort = types.Int64Value(int64(syncer.SshPort))
 	state.SshUser = types.StringValue(syncer.SshUser)
-	// SshPassword is always masked by Casdoor API ("***"), preserve from state.
-	if syncer.SshPassword != "***" {
-		state.SshPassword = types.StringValue(syncer.SshPassword)
-	}
+	state.SshPassword = types.StringValue(syncer.SshPassword)
 	state.Cert = types.StringValue(syncer.Cert)
 	state.Database = types.StringValue(syncer.Database)
 	state.Table = types.StringValue(syncer.Table)
@@ -544,9 +541,10 @@ func (r *SyncerResource) Read(ctx context.Context, req resource.ReadRequest, res
 }
 
 func (r *SyncerResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
-	var plan SyncerResourceModel
+	var plan, state SyncerResourceModel
 
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -568,7 +566,7 @@ func (r *SyncerResource) Update(ctx context.Context, req resource.UpdateRequest,
 		return
 	}
 
-	diags := syncerPlanToSDK(ctx, syncer, plan, plan.CreatedTime.ValueString())
+	diags := syncerPlanToSDK(ctx, syncer, plan, state, plan.CreatedTime.ValueString())
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return

@@ -69,6 +69,21 @@ resource "casdoor_application" "full" {
   signin_methods = [
     { name = "Password", display_name = "Password", rule = "All" },
   ]
+  providers = [
+    {
+      owner        = "admin"
+      name         = casdoor_provider.min.name
+      can_sign_up  = true
+      can_sign_in  = true
+      can_unlink   = true
+      prompted     = false
+      rule         = ""
+      signup_group = ""
+    },
+  ]
+  token_attributes = [
+    { name = "dept", value = "data", type = "String" },
+  ]
   # Spelled out because v0.1.0 and later plan a change for each omitted
   # signup_items attribute on every run.
   signup_items = [
@@ -139,6 +154,17 @@ resource "casdoor_user" "password" {
   name         = "up-user-password"
   display_name = "%LABEL%"
   password     = "Tf-Passw0rd-1"
+
+  depends_on = [casdoor_application.full]
+}
+
+# The way to create a user who can sign in with v0.1.0.
+resource "casdoor_user" "plain" {
+  owner         = casdoor_organization.full.name
+  name          = "up-user-plain"
+  display_name  = "%LABEL%"
+  password      = "Tf-Passw0rd-1"
+  password_type = "plain"
 
   depends_on = [casdoor_application.full]
 }

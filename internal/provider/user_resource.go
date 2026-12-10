@@ -4,6 +4,7 @@ package provider
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -394,7 +395,7 @@ func (r *UserResource) Schema(_ context.Context, _ resource.SchemaRequest, resp 
 			},
 			"password_type": schema.StringAttribute{
 				Description: "The password hashing type. Casdoor sets it when it hashes `password`, using the " +
-					"organization's password type.",
+					"organization's password type, and ignores any other.",
 				Optional: true,
 				Computed: true,
 				DeprecationMessage: "Casdoor sets password_type when it hashes password, using the organization's " +
@@ -427,6 +428,9 @@ func (r *UserResource) Schema(_ context.Context, _ resource.SchemaRequest, resp 
 				Description: "URL of the user's avatar.",
 				Optional:    true,
 				Computed:    true,
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.UseStateForUnknown(),
+				},
 			},
 			"email": schema.StringAttribute{
 				Description: "The user's email address.",
@@ -536,6 +540,9 @@ func (r *UserResource) Schema(_ context.Context, _ resource.SchemaRequest, resp 
 				Description: "The user's ranking.",
 				Optional:    true,
 				Computed:    true,
+				PlanModifiers: []planmodifier.Int64{
+					int64planmodifier.UseStateForUnknown(),
+				},
 			},
 			"uid_number": schema.Int64Attribute{
 				// No Default: Casdoor 4.x's LDAP sync assigns it, so an
@@ -1466,8 +1473,7 @@ func (r *UserResource) Create(ctx context.Context, req resource.CreateRequest, r
 		plan.Avatar = types.StringValue(createdUser.Avatar)
 		plan.Ranking = types.Int64Value(int64(createdUser.Ranking))
 		plan.UidNumber = types.Int64Value(int64(createdUser.UidNumber))
-		checkPasswordType(&resp.Diagnostics, plan.PasswordType, createdUser.PasswordType)
-		plan.PasswordType = types.StringValue(createdUser.PasswordType)
+		resp.Diagnostics.Append(resolvePasswordType(ctx, resp.Private, &plan, createdUser.PasswordType)...)
 		// Preserve server-generated sensitive values.
 		if createdUser.PasswordSalt != "***" {
 			plan.PasswordSalt = types.StringValue(createdUser.PasswordSalt)
@@ -1569,7 +1575,9 @@ func (r *UserResource) Read(ctx context.Context, req resource.ReadRequest, resp 
 	state.ID = types.StringValue(user.Owner + "/" + user.Name)
 	state.Type = types.StringValue(user.Type)
 	// Password is write-only; never read it back from the server.
-	state.PasswordType = types.StringValue(user.PasswordType)
+	passwordType, passwordTypeDiags := readPasswordType(ctx, req.Private, resp.Private, state.PasswordType, user.PasswordType)
+	resp.Diagnostics.Append(passwordTypeDiags...)
+	state.PasswordType = passwordType
 	state.DisplayName = types.StringValue(user.DisplayName)
 	state.FirstName = types.StringValue(user.FirstName)
 	state.LastName = types.StringValue(user.LastName)
@@ -1699,8 +1707,19 @@ func (r *UserResource) Read(ctx context.Context, req resource.ReadRequest, resp 
 		state.Addresses = types.ListNull(types.ObjectType{AttrTypes: AddressAttrTypes()})
 	}
 
-	// Read managed_accounts.
+	// Read managed_accounts. Casdoor 4.29+ masks the passwords. One the state
+	// does not know stays masked, which an update sends back as unchanged.
 	if len(user.ManagedAccounts) > 0 {
+		var priorAccounts []ManagedAccountModel
+		resp.Diagnostics.Append(state.ManagedAccounts.ElementsAs(ctx, &priorAccounts, false)...)
+		for i, item := range user.ManagedAccounts {
+			for _, prior := range priorAccounts {
+				if item.Password == maskedSecret && prior.Password.ValueString() != "" &&
+					prior.Application.ValueString() == item.Application && prior.Username.ValueString() == item.Username {
+					user.ManagedAccounts[i].Password = prior.Password.ValueString()
+				}
+			}
+		}
 		objList := make([]attr.Value, 0, len(user.ManagedAccounts))
 		for _, item := range user.ManagedAccounts {
 			obj, diags := types.ObjectValue(ManagedAccountAttrTypes(), map[string]attr.Value{
@@ -1897,11 +1916,14 @@ func (r *UserResource) Update(ctx context.Context, req resource.UpdateRequest, r
 		return
 	}
 	if updatedUser != nil {
-		plan.Avatar = types.StringValue(updatedUser.Avatar)
-		plan.Ranking = types.Int64Value(int64(updatedUser.Ranking))
+		if plan.Avatar.IsUnknown() {
+			plan.Avatar = types.StringValue(updatedUser.Avatar)
+		}
+		if plan.Ranking.IsUnknown() {
+			plan.Ranking = types.Int64Value(int64(updatedUser.Ranking))
+		}
 		plan.UidNumber = types.Int64Value(int64(updatedUser.UidNumber))
-		checkPasswordType(&resp.Diagnostics, plan.PasswordType, updatedUser.PasswordType)
-		plan.PasswordType = types.StringValue(updatedUser.PasswordType)
+		resp.Diagnostics.Append(resolvePasswordType(ctx, resp.Private, &plan, updatedUser.PasswordType)...)
 		// ModifyPlan leaves these unknown when the password changes.
 		if plan.LastChangePasswordTime.IsUnknown() {
 			plan.LastChangePasswordTime = types.StringValue(updatedUser.LastChangePasswordTime)
@@ -2010,8 +2032,7 @@ func isPasswordHash(password string, passwordType types.String) bool {
 }
 
 // ModifyPlan leaves the attributes Casdoor recomputes when it hashes a changed
-// password unknown, and rejects a password_type change without one, since
-// Casdoor only sets the password type when it hashes a password.
+// password unknown.
 func (r *UserResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	if req.State.Raw.IsNull() || req.Plan.Raw.IsNull() {
 		return
@@ -2027,14 +2048,17 @@ func (r *UserResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRe
 	}
 
 	if plan.Password.Equal(state.Password) || plan.Password.IsNull() {
-		if !configPasswordType.IsNull() && !configPasswordType.IsUnknown() && !configPasswordType.Equal(state.PasswordType) {
-			resp.Diagnostics.AddAttributeError(
-				path.Root("password_type"),
-				"Cannot Change Password Type",
-				fmt.Sprintf("Casdoor sets the password type when it hashes the password, so it cannot be changed from %q "+
-					"to %q without a new password. Remove password_type from the configuration.",
-					state.PasswordType.ValueString(), configPasswordType.ValueString()),
-			)
+		server, diags := getPrivatePasswordType(ctx, req.Private)
+		resp.Diagnostics.Append(diags...)
+		if server == "" {
+			return
+		}
+		if isConfigured(configPasswordType) && !configPasswordType.Equal(state.PasswordType) && configPasswordType.ValueString() != server {
+			resp.Diagnostics.Append(ignoredPasswordType(server, configPasswordType))
+		}
+		// Once removed from the configuration, it is what the server has.
+		if configPasswordType.IsNull() && state.PasswordType.ValueString() != server {
+			resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("password_type"), server)...)
 		}
 
 		return
@@ -2059,33 +2083,94 @@ func (r *UserResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRe
 	resp.Diagnostics.Append(resp.Plan.Set(ctx, plan)...)
 }
 
+// samePasswordMessage is how every supported Casdoor version rejects setting
+// the password a user already has. It is translated only for requests with an
+// Accept-Language header, which the SDK does not send.
+const samePasswordMessage = "The new password must be different from your current password"
+
 // setPassword sets the user's password with set-password, which hashes it with
-// the organization's password type on every Casdoor version. Casdoor rejects
-// the current password, so a password the user already has is left as it is:
-// the state does not know it after an import, nor after an update that failed
-// once the password was set.
+// the organization's password type on every Casdoor version. A password the
+// user already has is fine: the state does not know it after an import, nor
+// after an update that failed once the password was set. Trying it with a
+// sign-in first would tell too, but count as a failed attempt and lock the user
+// out.
 func (r *UserResource) setPassword(diags *diag.Diagnostics, owner, name, password string) bool {
-	ok, err := r.client.CheckUserPassword(&casdoorsdk.User{Owner: owner, Name: name, Password: password})
-	if err == nil && ok {
+	ok, err := r.client.SetPassword(owner, name, "", password)
+	if err != nil && strings.Contains(err.Error(), samePasswordMessage) {
 		return true
 	}
-
-	ok, err = r.client.SetPassword(owner, name, "", password)
 
 	return !sdkError(diags, ok, err, fmt.Sprintf("setting the password of user %q", name))
 }
 
-// checkPasswordType reports a configured password type that differs from the
-// one Casdoor hashed the password with.
-func checkPasswordType(diags *diag.Diagnostics, planned types.String, actual string) {
-	if planned.IsUnknown() || planned.ValueString() == actual {
-		return
+// privatePasswordType is the key of the password type the server last had. It
+// tells a password_type that Casdoor ignored from one that changed since.
+const privatePasswordType = "password_type"
+
+// privateState is the provider's private data of a resource.
+type privateState interface {
+	GetKey(ctx context.Context, key string) ([]byte, diag.Diagnostics)
+	SetKey(ctx context.Context, key string, value []byte) diag.Diagnostics
+}
+
+// resolvePasswordType sets an unconfigured password type to the one the server
+// has. A configured one stays in the state even if Casdoor ignored it, which it
+// does unless the password is already hashed: otherwise every plan would show
+// the difference.
+func resolvePasswordType(ctx context.Context, private privateState, plan *UserResourceModel, server string) diag.Diagnostics {
+	var diags diag.Diagnostics
+
+	if !isConfigured(plan.PasswordType) {
+		plan.PasswordType = types.StringValue(server)
+	} else if plan.PasswordType.ValueString() != server {
+		diags.Append(ignoredPasswordType(server, plan.PasswordType))
+	}
+	diags.Append(setPrivatePasswordType(ctx, private, server)...)
+
+	return diags
+}
+
+// readPasswordType returns the state of the password type: the one the server
+// has, unless the state has one that Casdoor ignored and nothing changed since.
+func readPasswordType(ctx context.Context, prior, private privateState, state types.String, server string) (types.String, diag.Diagnostics) {
+	last, diags := getPrivatePasswordType(ctx, prior)
+	diags.Append(setPrivatePasswordType(ctx, private, server)...)
+
+	// State of v0.1.0 has no private data. "plain" was the type that made it
+	// create users with a password Casdoor hashed itself.
+	if last == server && isConfigured(state) || last == "" && state.ValueString() == "plain" {
+		return state, diags
 	}
 
-	diags.AddAttributeError(
+	return types.StringValue(server), diags
+}
+
+func getPrivatePasswordType(ctx context.Context, private privateState) (string, diag.Diagnostics) {
+	data, diags := private.GetKey(ctx, privatePasswordType)
+	var passwordType string
+	if len(data) > 0 {
+		if err := json.Unmarshal(data, &passwordType); err != nil {
+			diags.AddError("Error Reading Private State", err.Error())
+		}
+	}
+
+	return passwordType, diags
+}
+
+func setPrivatePasswordType(ctx context.Context, private privateState, passwordType string) diag.Diagnostics {
+	data, err := json.Marshal(passwordType)
+	if err != nil {
+		return diag.Diagnostics{diag.NewErrorDiagnostic("Error Writing Private State", err.Error())}
+	}
+
+	return private.SetKey(ctx, privatePasswordType, data)
+}
+
+func ignoredPasswordType(server string, configured types.String) diag.Diagnostic {
+	return diag.NewAttributeWarningDiagnostic(
 		path.Root("password_type"),
-		"Password Type Mismatch",
-		fmt.Sprintf("Casdoor hashed the password as %q, the organization's password type, not as the configured %q. "+
-			"Remove password_type from the configuration.", actual, planned.ValueString()),
+		"Password Type Ignored",
+		fmt.Sprintf("Casdoor hashes passwords with the organization's password type, so this one is stored as %q, not as %q. "+
+			"Remove password_type from the configuration.", server, configured.ValueString()),
 	)
 }

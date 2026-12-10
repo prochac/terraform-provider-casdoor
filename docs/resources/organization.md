@@ -409,7 +409,7 @@ resource "casdoor_organization" "secure" {
 - `dcr_policy` (String) The dynamic client registration policy.
 - `default_application` (String) The default application name for this organization.
 - `default_avatar` (String) The default avatar URL for users.
-- `default_password` (String, Sensitive) The default password for new users.
+- `default_password` (String, Sensitive) The default password for new users. Casdoor does not return it, so a change made outside Terraform does not show in the plan. One set outside Terraform is kept while this is omitted. An empty string clears it, and so does removing a configured one.
 - `default_token_fields` (List of String) Token fields (the JWT-Custom claim set) given to new applications of the organization that do not set their own (Casdoor 4.x).
 - `disable_console` (Boolean) Whether to block the Casdoor web console for the organization's non-admin users (Casdoor 4.x). Enforced by the web UI only; the API is not affected.
 - `disable_signin` (Boolean) Whether sign-in is disabled for the organization.
@@ -425,8 +425,8 @@ resource "casdoor_organization" "secure" {
 - `languages` (List of String) Supported languages for the organization.
 - `logo` (String) The logo URL of the organization.
 - `logo_dark` (String) The dark mode logo URL of the organization.
-- `master_password` (String, Sensitive) The master password for the organization.
-- `master_verification_code` (String, Sensitive) The master verification code.
+- `master_password` (String, Sensitive) The master password for the organization. Casdoor does not return it, so a change made outside Terraform does not show in the plan. One set outside Terraform is kept while this is omitted. An empty string clears it, and so does removing a configured one.
+- `master_verification_code` (String, Sensitive) The master verification code. Casdoor does not return it, so a change made outside Terraform does not show in the plan. One set outside Terraform is kept while this is omitted. An empty string clears it, and so does removing a configured one.
 - `max_sessions` (Number) Maximum concurrent sessions per user when `enable_exclusive_signin` is set (Casdoor 4.x); 0 or 1 allows a single session, older sessions are signed out.
 - `mfa_items` (Attributes List) List of MFA configurations. (see [below for nested schema](#nestedatt--mfa_items))
 - `mfa_remember_in_hours` (Number) Number of hours to remember MFA authentication.

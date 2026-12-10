@@ -6,13 +6,29 @@ Supports Casdoor 4.x. Tested with 3.0.0, 3.153.0, 4.29.0 and 4.35.0.
 
 UPGRADE NOTES:
 
-State written by 0.1.0 plans without changes. No attribute was removed, renamed
-or made required. Four things behave differently:
+No attribute was removed, renamed or made required, and state written by 0.1.0
+plans without changes, with these exceptions, which show once:
 
+* A secret set to `""` in the configuration but to something else in the Casdoor
+  console shows as a change, which clears it. Omit it to keep it.
+* On Casdoor 4.x, `http_headers` of a `casdoor_provider` and, from 4.29, passwords
+  in `managed_accounts` of a `casdoor_user` show as a change if the state was
+  refreshed with 0.1.0 since the last apply, which replaced them with `***`.
+
+These things behave differently:
+
+* Omitted secrets: an update keeps a secret set in the Casdoor console, where
+  0.1.0 cleared it. This covers `client_secret`, `client_secret_2` and, where
+  Casdoor masks them, `content` and `metadata` of `casdoor_provider`;
+  `master_password`, `default_password` and `master_verification_code` of
+  `casdoor_organization`; and `password` of `casdoor_syncer` and `casdoor_ldap`.
+  To clear a secret, set it to `""`. Removing a configured secret from the
+  configuration clears it too, as in 0.1.0. Casdoor does not accept an empty
+  LDAP password.
 * `casdoor_user`: a plaintext `password` with `password_type` set is now hashed
   when the user is created. 0.1.0 stored it as it was, so the user could not
-  sign in. Creating a user fails when `password_type` is not the organization's
-  password type, unless `password` is a hash, see below.
+  sign in. Casdoor uses the organization's password type. Configurations with
+  another `password_type`, such as `plain`, keep working and get a warning.
 * `casdoor_user`: changing `password` now changes it on Casdoor 3.x as well,
   where 0.1.0 did so only in the state. Passwords changed in the configuration
   while on 0.1.0 are not applied until they change again.
@@ -28,16 +44,31 @@ BUG FIXES:
   attribute for, including fields the Casdoor SDK does not know. Casdoor
   overwrites the whole object on update, so 0.1.0 cleared, for example, an
   application's `disableSelfSignup` or a webhook's `maxRetries`.
+* The same for entries of nested lists, matched by their name: for example
+  `bindingRule` and `skipMfa` of an application's providers, `category` of its
+  token attributes and `tab` of an organization's account items. Losing an empty
+  `bindingRule` made Casdoor link accounts by email and phone again. An entry
+  that is renamed or removed and added again starts with Casdoor's defaults.
+* `casdoor_provider`, `casdoor_organization`, `casdoor_syncer`: an update no
+  longer clears a secret the configuration does not mention, also after an
+  import.
+* `casdoor_ldap`: an imported server can be updated without `password`. It
+  failed with "Missing parameter".
+* `casdoor_provider`: `http_headers`, and `content` or `metadata` where Casdoor
+  masks them, no longer show a change on every plan on Casdoor 4.x. Neither do
+  passwords in `managed_accounts` of `casdoor_user`.
 * `casdoor_cert`: updating an imported certificate without `certificate` and
   `private_key` in the configuration made Casdoor generate a new key pair,
   which invalidated every token signed with the old one.
 * `casdoor_user`: an update no longer sets an unconfigured `ranking` to 0, and
   no longer clears an unconfigured `avatar` or `last_change_password_time`.
+  `avatar` and `ranking` no longer show as "known after apply" on every update.
 * `casdoor_user`: an update no longer resends an unchanged `password`. Casdoor
   4.18.0+ rejected it with "The new password must be different from your current
   password", failing every update of a user with a password. The first apply
-  after an import, which does not know the password, keeps a password the user
-  already has.
+  after an import sends `password` once, because the state does not know it. A
+  password the user already has is kept; another must meet the organization's
+  password rules.
 * `casdoor_user`: `password_type` is read back from the server, so a user with a
   `password` no longer shows a change on every plan without it.
 * `casdoor_webhook`: a webhook with an `organization` can be deleted. Casdoor
@@ -50,13 +81,15 @@ DEPRECATIONS:
 
 * `casdoor_user`: `password_type`, except to create a user with a hashed
   password. Casdoor sets it to the organization's password type when it hashes
-  `password`. Changing it without changing `password` fails at plan time.
+  `password` and ignores any other, which the provider warns about.
 
 ENHANCEMENTS:
 
 * `casdoor_application`: `client_id` can now be set in configuration. Casdoor
   still generates one when it is omitted. Changing it updates the application
-  in place, and removing it keeps the current one.
+  in place, and removing it keeps the current one. Changing it on the
+  application the provider itself signs in with cuts off the provider's access
+  until its own `client_id` is changed as well.
   ([#1](https://github.com/prochac/terraform-provider-casdoor/issues/1))
 * Settings added in Casdoor 4.x are now attributes. One that is not configured
   keeps the value set in the Casdoor console:

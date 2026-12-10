@@ -114,11 +114,127 @@ func TestAccUserResource_password(t *testing.T) {
 					testAccCheckUserPasswordRejected(config, rName, "Tf-Passw0rd-1"),
 				),
 			},
-			// Casdoor sets the password type only when it hashes a password.
+		},
+	})
+}
+
+// TestAccUserResource_passwordTypeIgnored checks that a password_type other
+// than the organization's does no harm. Such configurations worked in v0.1.0,
+// where "plain" was the way to create a user who can sign in.
+func TestAccUserResource_passwordTypeIgnored(t *testing.T) {
+	config := setupTestConfig(t)
+	enableBuiltInUserCreation(t, config)
+	rName := "tf-test-" + acctest.RandStringFromCharSet(8, acctest.CharSetAlphaNum)
+	userConfig := func(label, password, passwordType string) string {
+		return testAccProviderConfig(config) + testAccUserResourceConfigWithPassword(config.OrganizationName, rName, label, password, passwordType)
+	}
+	checkStored := func(*terraform.State) error {
+		if got := getCasdoorObject(t, testSDKClient(config), "user", config.OrganizationName+"/"+rName)["passwordType"]; got != "bcrypt" {
+			return fmt.Errorf("the password is stored as %v, want bcrypt", got)
+		}
+		return nil
+	}
+
+	// Every step plans again after its apply and expects no changes.
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(config),
+		Steps: []resource.TestStep{
 			{
-				Config:      testAccProviderConfig(config) + testAccUserResourceConfigWithPassword(config.OrganizationName, rName, "Updated User", "Tf-Passw0rd-2", `"md5-salt"`),
-				ExpectError: regexp.MustCompile("Cannot Change Password Type"),
+				Config: userConfig("Test User", "Tf-Passw0rd-1", `"plain"`),
+				Check:  resource.ComposeAggregateTestCheckFunc(testAccCheckUserPassword(config, rName, "Tf-Passw0rd-1"), checkStored),
 			},
+			{
+				Config: userConfig("Updated User", "Tf-Passw0rd-1", `"plain"`),
+				Check:  testAccCheckUserPassword(config, rName, "Tf-Passw0rd-1"),
+			},
+			{
+				Config: userConfig("Updated User", "Tf-Passw0rd-2", `"plain"`),
+				Check:  resource.ComposeAggregateTestCheckFunc(testAccCheckUserPassword(config, rName, "Tf-Passw0rd-2"), checkStored),
+			},
+			{
+				Config: userConfig("Updated User", "Tf-Passw0rd-2", `"md5-salt"`),
+				Check:  resource.ComposeAggregateTestCheckFunc(testAccCheckUserPassword(config, rName, "Tf-Passw0rd-2"), checkStored),
+			},
+			{
+				Config: userConfig("Updated User", "Tf-Passw0rd-2", "null"),
+				Check:  testAccCheckUserPassword(config, rName, "Tf-Passw0rd-2"),
+			},
+		},
+	})
+}
+
+// TestAccUserResource_passwordLockout checks that changing a password does not
+// use up the user's sign-in attempts.
+func TestAccUserResource_passwordLockout(t *testing.T) {
+	config := setupTestConfig(t)
+	enableBuiltInUserCreation(t, config)
+	client := testSDKClient(config)
+	rName := "tf-test-" + acctest.RandStringFromCharSet(8, acctest.CharSetAlphaNum)
+	editCasdoorObject(t, client, "application", "admin/"+config.ApplicationName, func(app map[string]any) {
+		app["failedSigninLimit"], app["failedSigninFrozenTime"] = 1, 15
+	})
+
+	step := func(password string) resource.TestStep {
+		return resource.TestStep{
+			Config: testAccProviderConfig(config) + testAccUserResourceConfigWithPassword(config.OrganizationName, rName, "Test User", password, "null"),
+			Check: func(*terraform.State) error {
+				if n := getCasdoorObject(t, client, "user", config.OrganizationName+"/"+rName)["signinWrongTimes"]; n != float64(0) {
+					return fmt.Errorf("the user has %v failed sign-ins", n)
+				}
+				return testAccCheckUserPassword(config, rName, password)(nil)
+			},
+		}
+	}
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(config),
+		Steps:                    []resource.TestStep{step("Tf-Passw0rd-1"), step("Tf-Passw0rd-2"), step("Tf-Passw0rd-3")},
+	})
+}
+
+// TestAccUserResource_managedAccounts checks that the passwords of managed
+// accounts, which Casdoor 4.29 masks, do not show as changed on every plan and
+// survive an update that does not know them.
+func TestAccUserResource_managedAccounts(t *testing.T) {
+	config := setupTestConfig(t)
+	enableBuiltInUserCreation(t, config)
+	client := testSDKClient(config)
+	rName := "tf-test-" + acctest.RandStringFromCharSet(8, acctest.CharSetAlphaNum)
+	id := config.OrganizationName + "/" + rName
+	userConfig := func(label, extra string) string {
+		return testAccProviderConfig(config) + fmt.Sprintf(`
+resource "casdoor_user" "test" {
+  owner        = %q
+  name         = %q
+  display_name = %q
+  %s
+}
+`, config.OrganizationName, rName, label, extra)
+	}
+	account := func(username, password string) string {
+		return fmt.Sprintf(`{ application = "crm", username = %q, password = %q, signin_url = "" },`, username, password)
+	}
+	checkAccounts := func(want int) resource.TestCheckFunc {
+		return func(*terraform.State) error {
+			accounts, _ := getCasdoorObject(t, client, "user", id)["managedAccounts"].([]any)
+			if len(accounts) != want {
+				return fmt.Errorf("%d managed accounts, want %d", len(accounts), want)
+			}
+			for _, account := range accounts {
+				if account, ok := account.(map[string]any); !ok || account["password"] == "" {
+					return fmt.Errorf("a managed account lost its password: %v", accounts)
+				}
+			}
+			return nil
+		}
+	}
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(config),
+		Steps: []resource.TestStep{
+			{Config: userConfig("One", "managed_accounts = ["+account("ann", "s1")+"]"), Check: checkAccounts(1)},
+			{Config: userConfig("Two", "managed_accounts = ["+account("bob", "s2")+account("ann", "s3")+"]"), Check: checkAccounts(2)},
+			{Config: userConfig("Omitted", ""), Check: checkAccounts(2)},
 		},
 	})
 }

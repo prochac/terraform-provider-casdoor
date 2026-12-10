@@ -21,7 +21,8 @@ func init() {
 // unknownFieldKeeper adds the fields the SDK does not know to its update
 // requests. Casdoor overwrites every column on update, and its releases add
 // fields faster than the SDK follows, so a request with only the SDK's fields
-// resets the others, such as an application's disableSelfSignup.
+// resets the others, such as an application's disableSelfSignup. The same holds
+// for the entries of nested lists.
 type unknownFieldKeeper struct {
 	next casdoorsdk.HttpClient
 }
@@ -88,6 +89,28 @@ func (c unknownFieldKeeper) get(update *http.Request, path string) (json.RawMess
 	return result.Data, nil
 }
 
+// nestedListKeys lists the nested lists whose entries may have fields the SDK
+// does not know, such as skipMfa of a sign-in method, with the fields that
+// identify an entry. Lists with omitempty fields in the SDK must not be added:
+// a cleared field would look like an unknown one.
+var nestedListKeys = map[string][]string{
+	"accountItems":    {"name"},
+	"addresses":       {"tag"},
+	"faceIds":         {"name"},
+	"headers":         {"name"},
+	"managedAccounts": {"application", "username"},
+	"mfaAccounts":     {"accountName", "issuer"},
+	"mfaItems":        {"name"},
+	"providers":       {"name"},
+	"samlAttributes":  {"name"},
+	"scopes":          {"name"},
+	"signinItems":     {"name"},
+	"signinMethods":   {"name"},
+	"signupItems":     {"name"},
+	"tableColumns":    {"name"},
+	"tokenAttributes": {"name"},
+}
+
 // mergeObjects returns the JSON object current with the fields of update set.
 func mergeObjects(current, update []byte) ([]byte, error) {
 	var merged, fields map[string]json.RawMessage
@@ -100,7 +123,54 @@ func mergeObjects(current, update []byte) ([]byte, error) {
 	if merged == nil {
 		return update, nil
 	}
+
+	for list, keys := range nestedListKeys {
+		// Other types under the same name, such as a product's list of
+		// provider names, are taken from the update as they are.
+		var currentItems, items []map[string]json.RawMessage
+		if json.Unmarshal(merged[list], &currentItems) != nil || json.Unmarshal(fields[list], &items) != nil {
+			continue
+		}
+		data, err := json.Marshal(mergeItems(currentItems, items, keys))
+		if err != nil {
+			return nil, err
+		}
+		fields[list] = data
+	}
 	maps.Copy(merged, fields)
 
 	return json.Marshal(merged)
+}
+
+// mergeItems returns the entries of an updated list, each with the fields that
+// only the current entry with the same key has.
+func mergeItems(current, update []map[string]json.RawMessage, keys []string) []map[string]json.RawMessage {
+	itemKey := func(item map[string]json.RawMessage) string {
+		var key strings.Builder
+		for _, field := range keys {
+			key.Write(item[field])
+			key.WriteByte(0)
+		}
+
+		return key.String()
+	}
+	byKey := make(map[string][]map[string]json.RawMessage, len(current))
+	for _, item := range current {
+		byKey[itemKey(item)] = append(byKey[itemKey(item)], item)
+	}
+
+	for _, item := range update {
+		key := itemKey(item)
+		if item == nil || len(byKey[key]) == 0 {
+			continue
+		}
+		for field, value := range byKey[key][0] {
+			if _, ok := item[field]; !ok {
+				item[field] = value
+			}
+		}
+		byKey[key] = byKey[key][1:]
+	}
+
+	return update
 }

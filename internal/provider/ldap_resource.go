@@ -124,11 +124,15 @@ func (r *LdapResource) Schema(_ context.Context, _ resource.SchemaRequest, resp 
 				Required:    true,
 			},
 			"password": schema.StringAttribute{
-				Description: "The password for the bind DN.",
-				Optional:    true,
-				Computed:    true,
-				Sensitive:   true,
-				Default:     stringdefault.StaticString(""),
+				Description: "The password for the bind DN. Casdoor does not return it, so a change made outside Terraform " +
+					"does not show in the plan. Omit it on an imported server to keep the password; Casdoor does " +
+					"not accept an empty one.",
+				Optional:  true,
+				Computed:  true,
+				Sensitive: true,
+				PlanModifiers: []planmodifier.String{
+					secretDefault{},
+				},
 			},
 			"base_dn": schema.StringAttribute{
 				Description: "The base DN for LDAP searches.",
@@ -199,7 +203,7 @@ func (r *LdapResource) Configure(_ context.Context, req resource.ConfigureReques
 // ldapPlanToSDK applies a LdapResourceModel onto ldap, leaving fields the
 // provider does not manage untouched. Update passes the LDAP fetched from the
 // server, because Casdoor overwrites every column on update.
-func ldapPlanToSDK(ctx context.Context, ldap *casdoorsdk.Ldap, plan LdapResourceModel, createdTime, lastSync string) diag.Diagnostics {
+func ldapPlanToSDK(ctx context.Context, ldap *casdoorsdk.Ldap, plan, prior LdapResourceModel, createdTime, lastSync string) diag.Diagnostics {
 	var diags diag.Diagnostics
 
 	filterFields, d := stringListToSDK(ctx, plan.FilterFields)
@@ -230,7 +234,7 @@ func ldapPlanToSDK(ctx context.Context, ldap *casdoorsdk.Ldap, plan LdapResource
 		ldap.EnablePasswordReset = plan.EnablePasswordReset.ValueBool()
 	}
 	ldap.Username = plan.Username.ValueString()
-	ldap.Password = plan.Password.ValueString()
+	ldap.Password = secretToSDK(ldap.Password, plan.Password, prior.Password)
 	ldap.BaseDn = plan.BaseDn.ValueString()
 	ldap.Filter = plan.Filter.ValueString()
 	ldap.FilterFields = filterFields
@@ -257,7 +261,7 @@ func (r *LdapResource) Create(ctx context.Context, req resource.CreateRequest, r
 	}
 
 	ldap := &casdoorsdk.Ldap{}
-	diags := ldapPlanToSDK(ctx, ldap, plan, createdTime, "")
+	diags := ldapPlanToSDK(ctx, ldap, plan, LdapResourceModel{}, createdTime, "")
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -329,15 +333,7 @@ func (r *LdapResource) Read(ctx context.Context, req resource.ReadRequest, resp 
 	state.AllowSelfSignedCert = types.BoolValue(ldap.AllowSelfSignedCert)
 	state.EnablePasswordReset = types.BoolValue(ldap.EnablePasswordReset)
 	state.Username = types.StringValue(ldap.Username)
-	// Password is always masked by Casdoor API ("***"), preserve from state.
-	// On import (when state is null) fall back to empty string.
-	if ldap.Password == "***" {
-		if state.Password.IsNull() {
-			state.Password = types.StringValue("")
-		}
-	} else {
-		state.Password = types.StringValue(ldap.Password)
-	}
+	state.Password = readSecret(state.Password, ldap.Password)
 	state.BaseDn = types.StringValue(ldap.BaseDn)
 	state.Filter = types.StringValue(ldap.Filter)
 	state.DefaultGroup = types.StringValue(ldap.DefaultGroup)
@@ -370,9 +366,10 @@ func (r *LdapResource) Read(ctx context.Context, req resource.ReadRequest, resp 
 }
 
 func (r *LdapResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
-	var plan LdapResourceModel
+	var plan, state LdapResourceModel
 
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -394,7 +391,7 @@ func (r *LdapResource) Update(ctx context.Context, req resource.UpdateRequest, r
 		return
 	}
 
-	diags := ldapPlanToSDK(ctx, ldap, plan, plan.CreatedTime.ValueString(), plan.LastSync.ValueString())
+	diags := ldapPlanToSDK(ctx, ldap, plan, state, plan.CreatedTime.ValueString(), plan.LastSync.ValueString())
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
