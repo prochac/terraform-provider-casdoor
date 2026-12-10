@@ -5,6 +5,7 @@ package provider
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -1707,7 +1708,7 @@ func (r *UserResource) Read(ctx context.Context, req resource.ReadRequest, resp 
 		state.Addresses = keepEmptyList(state.Addresses, types.ListNull(types.ObjectType{AttrTypes: AddressAttrTypes()}))
 	}
 
-	// Read managed_accounts. Casdoor 4.29+ masks the passwords. One the state
+	// Read managed_accounts. Casdoor 4.27+ masks the passwords. One the state
 	// does not know stays masked, which an update sends back as unchanged.
 	if len(user.ManagedAccounts) > 0 {
 		resp.Diagnostics.Append(unmaskManagedAccounts(ctx, req.Private, resp.Private, state.ManagedAccounts, user.ManagedAccounts)...)
@@ -2042,7 +2043,7 @@ func (r *UserResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRe
 		return
 	}
 
-	resp.Diagnostics.Append(warnUnmanagedAccounts(ctx, req)...)
+	resp.Diagnostics.Append(warnAccountSecrets(ctx, req, state.ID.ValueString())...)
 
 	if plan.Password.Equal(state.Password) || plan.Password.IsNull() {
 		server, diags := getPrivatePasswordType(ctx, req.Private)
@@ -2211,17 +2212,29 @@ func keepManagedAccounts(ctx context.Context, state types.List, server, planned 
 	return diags
 }
 
-func warnUnmanagedAccounts(ctx context.Context, req resource.ModifyPlanRequest) diag.Diagnostics {
+// warnAccountSecrets warns about masked passwords of managed accounts that are
+// empty in the configuration, which they also are if left out: one the state does not know is cleared, one that
+// was empty before is kept.
+func warnAccountSecrets(ctx context.Context, req resource.ModifyPlanRequest, id string) diag.Diagnostics {
 	var diags diag.Diagnostics
 	var record secretRecord
 	_, d := getPrivate(ctx, req.Private, privateSecrets, &record)
 	diags.Append(d...)
-	var config types.List
+	var config, state types.List
 	diags.Append(req.Config.GetAttribute(ctx, path.Root("managed_accounts"), &config)...)
-	passwords, d := managedAccountPasswords(ctx, config)
+	diags.Append(req.State.GetAttribute(ctx, path.Root("managed_accounts"), &state)...)
+	configured, d := managedAccountPasswords(ctx, config)
 	diags.Append(d...)
-	for name, password := range passwords {
-		if !password.IsUnknown() && password.ValueString() == "" && slices.Contains(record.Unmanaged, name) {
+	known, d := managedAccountPasswords(ctx, state)
+	diags.Append(d...)
+
+	for _, name := range slices.Sorted(maps.Keys(configured)) {
+		if configured[name].IsUnknown() || configured[name].ValueString() != "" {
+			continue
+		}
+		if known[name].ValueString() == maskedSecret {
+			diags.Append(clearedSecret(path.Root("managed_accounts"), name, id, false))
+		} else if slices.Contains(record.Unmanaged, name) {
 			diags.AddAttributeWarning(path.Root("managed_accounts"), "Secret Not Managed by Terraform",
 				fmt.Sprintf("%s is empty in the configuration, but Casdoor has a value that was set outside Terraform. It is kept. "+
 					"To clear it, apply any other value first and then the empty one.", name))

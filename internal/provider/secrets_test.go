@@ -273,6 +273,33 @@ func TestAccSecrets_import(t *testing.T) {
 	}
 }
 
+// TestAccSecrets_importEmpty checks that importing an object whose configuration
+// sets its secrets to "" clears them. TestSecretDefault covers the warning.
+func TestAccSecrets_importEmpty(t *testing.T) {
+	for _, name := range []string{"organization", "provider", "google_chat", "syncer"} {
+		t.Run(name, func(t *testing.T) {
+			config := setupTestConfig(t)
+			r := secretResources(config)[name].maskedOnly(t, config)
+			for _, field := range r.secrets {
+				r.object[field] = "console-secret"
+			}
+			addCasdoorObject(t, testSDKClient(config), r.kind, r.object)
+			empty := testAccProviderConfig(config) + r.withSecrets("One", "")
+
+			resource.Test(t, resource.TestCase{
+				ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(config),
+				Steps: []resource.TestStep{
+					{
+						Config: empty, ResourceName: r.address,
+						ImportState: true, ImportStateId: r.id, ImportStatePersist: true,
+					},
+					{Config: empty, Check: r.check(t, config, false)},
+				},
+			})
+		})
+	}
+}
+
 // TestAccIdpResource_maskedFields checks that values Casdoor 4.x masks in its
 // answers, although the schema does not call them secrets, do not show as
 // changed on every plan. Every step plans again after its apply.
@@ -376,7 +403,7 @@ func TestAccUpgrade_emptySecrets(t *testing.T) {
 }
 
 // TestAccUpgrade_emptyManagedAccountPassword checks the same for the passwords
-// of managed accounts, which Casdoor masks since 4.29.
+// of managed accounts, which Casdoor masks since 4.27.
 func TestAccUpgrade_emptyManagedAccountPassword(t *testing.T) {
 	config := setupUpgradeTest(t)
 	enableBuiltInUserCreation(t, config)

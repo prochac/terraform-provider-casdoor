@@ -12,15 +12,20 @@ itself:
 
 * A secret configured as `""` that has a value set in the Casdoor console is
   kept, with a warning. It is cleared only when the configuration changes to
-  `""`. State written by 0.1.0 does not tell an omitted secret from an empty one,
+  `""`, or after an import, see below. State written by 0.1.0 does not tell an omitted secret from an empty one,
   so until the first update with 0.2.0, adding `""` for an omitted secret keeps
   it as well. To clear it then, apply any other value first.
+* Importing an object whose configuration sets a secret to `""` clears the secret
+  on the first apply, because the configuration asks for it. So does adding `""`
+  for a secret that was omitted. Terraform shows such a change without naming the
+  attribute, so the plan has a warning that does. To keep the secret, leave the
+  attribute out. For a password in `managed_accounts`, leave out the whole list.
 * This covers secrets that Casdoor masks. One that it returns, such as
-  `ssh_password` of a `casdoor_syncer` or, before Casdoor 4.29, passwords in
+  `ssh_password` of a `casdoor_syncer` or, before Casdoor 4.27, passwords in
   `managed_accounts`, is compared like any other attribute: a value set in the
   console shows as a change that resets it, as with 0.1.0.
 * On Casdoor 4.x, configured `http_headers` of a `casdoor_provider` and, from
-  4.29, passwords in `managed_accounts` of a `casdoor_user` show a change once if
+  4.27, passwords in `managed_accounts` of a `casdoor_user` show a change once if
   the state was refreshed with 0.1.0, which replaced them with `***`.
 
 These things behave differently:
