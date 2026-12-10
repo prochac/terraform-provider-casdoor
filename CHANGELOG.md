@@ -7,13 +7,21 @@ Supports Casdoor 4.x. Tested with 3.0.0, 3.153.0, 4.29.0 and 4.35.0.
 UPGRADE NOTES:
 
 No attribute was removed, renamed or made required, and state written by 0.1.0
-plans without changes, with these exceptions, which show once:
+plans without changes where 0.1.0 did. The upgrade never clears a secret by
+itself:
 
-* A secret set to `""` in the configuration but to something else in the Casdoor
-  console shows as a change, which clears it. Omit it to keep it.
-* On Casdoor 4.x, `http_headers` of a `casdoor_provider` and, from 4.29, passwords
-  in `managed_accounts` of a `casdoor_user` show as a change if the state was
-  refreshed with 0.1.0 since the last apply, which replaced them with `***`.
+* A secret configured as `""` that has a value set in the Casdoor console is
+  kept, with a warning. It is cleared only when the configuration changes to
+  `""`. State written by 0.1.0 does not tell an omitted secret from an empty one,
+  so until the first update with 0.2.0, adding `""` for an omitted secret keeps
+  it as well. To clear it then, apply any other value first.
+* This covers secrets that Casdoor masks. One that it returns, such as
+  `ssh_password` of a `casdoor_syncer` or, before Casdoor 4.29, passwords in
+  `managed_accounts`, is compared like any other attribute: a value set in the
+  console shows as a change that resets it, as with 0.1.0.
+* On Casdoor 4.x, configured `http_headers` of a `casdoor_provider` and, from
+  4.29, passwords in `managed_accounts` of a `casdoor_user` show a change once if
+  the state was refreshed with 0.1.0, which replaced them with `***`.
 
 These things behave differently:
 
@@ -22,9 +30,10 @@ These things behave differently:
   Casdoor masks them, `content` and `metadata` of `casdoor_provider`;
   `master_password`, `default_password` and `master_verification_code` of
   `casdoor_organization`; and `password` of `casdoor_syncer` and `casdoor_ldap`.
-  To clear a secret, set it to `""`. Removing a configured secret from the
-  configuration clears it too, as in 0.1.0. Casdoor does not accept an empty
-  LDAP password.
+  Changing a secret to `""` clears it, and so does removing a configured one,
+  as in 0.1.0. Casdoor does not accept an empty LDAP password.
+* `casdoor_provider`: changing `type` clears a `content` or `metadata` that only
+  Casdoor knows, because it keeps them only for the old type. The plan shows it.
 * `casdoor_user`: a plaintext `password` with `password_type` set is now hashed
   when the user is created. 0.1.0 stored it as it was, so the user could not
   sign in. Casdoor uses the organization's password type. Configurations with
@@ -49,6 +58,12 @@ BUG FIXES:
   token attributes and `tab` of an organization's account items. Losing an empty
   `bindingRule` made Casdoor link accounts by email and phone again. An entry
   that is renamed or removed and added again starts with Casdoor's defaults.
+  Entries with the same name cannot be told apart: they keep only the settings
+  they have in common, and the plan warns about them.
+* `casdoor_application`, `casdoor_ldap`, `casdoor_organization`,
+  `casdoor_permission`, `casdoor_role`, `casdoor_syncer`, `casdoor_user`,
+  `casdoor_webhook`: an empty list such as `providers = []` no longer fails with
+  "Provider produced inconsistent result after apply".
 * `casdoor_provider`, `casdoor_organization`, `casdoor_syncer`: an update no
   longer clears a secret the configuration does not mention, also after an
   import.
@@ -115,6 +130,15 @@ KNOWN ISSUES:
   organization.
 * `casdoor_application`: an attribute omitted from a `signup_items` entry shows
   a change on every plan, as in 0.1.0. Set it to `""` or `false`.
+* `casdoor_application`: `grant_types`, `signin_methods`, `signin_items` and
+  `signup_items` show a change on every plan when they are set to `[]`, because
+  Casdoor fills in its defaults. Omit them instead.
+* `casdoor_user`: in an organization with the password type `plain`, a user
+  created by 0.1.0 with another `password_type`, such as `bcrypt`, cannot sign
+  in: the password is stored as plaintext but marked as `bcrypt`. The upgrade
+  does not repair it; a new `password` does. Importing the user and applying the
+  same `password` repairs it on 4.35.0 but not on 3.0.0, which takes it for the
+  current password.
 
 ## 0.1.0
 

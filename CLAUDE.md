@@ -44,7 +44,7 @@ OpenTofu/Terraform Provider for [Casdoor](https://casdoor.org), an Identity and 
       the plan on top and sends it back. Fields the SDK does not know are added
       by `unknownFieldKeeper` (`http_client.go`).
       Build the entries of nested lists on top of the server's
-      (`newItemsByKey`) if the SDK struct has fields without an attribute, and
+      (`newListItems`) if the SDK struct has fields without an attribute, and
       add the list to `nestedListKeys`.
     - **Delete:** Call SDK `DeleteX`.
 - **Import:** Implement `ImportState` interface for all resources.
@@ -54,9 +54,12 @@ OpenTofu/Terraform Provider for [Casdoor](https://casdoor.org), an Identity and 
   `isConfigured`, and fill them from the server when unknown. A default plans a
   reset of whatever existing users set in the console.
 - **Secrets Casdoor returns as `***`:** use `secretDefault` instead of a
-  `Default`, `readSecret` in `Read` and `secretToSDK` in `Update`, and add the
-  attribute to `secretResources` in `secrets_test.go`. Sending `***` back keeps
-  the stored secret.
+  `Default`, `secretReader` in `Read`, `secretToSDK` in `Update` and
+  `recordSecrets` in both `Create` and `Update`, and add the attribute to
+  `secretResources` in `secrets_test.go`. Sending `***` back keeps the stored
+  secret. An upgrade of the provider must never plan to clear one.
+- **Empty lists:** wrap lists read from the server in `keepEmptyList` or
+  `stringListState`, so that a configured `[]` can be applied.
 
 ### 3. Testing Strategy
 

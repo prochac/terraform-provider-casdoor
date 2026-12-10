@@ -73,7 +73,7 @@ resource "casdoor_syncer" "remote_sync" {
 - `is_enabled` (Boolean) Whether the syncer is enabled.
 - `is_read_only` (Boolean) Whether the syncer is read-only.
 - `organization` (String) The organization to sync users to.
-- `password` (String, Sensitive) The database password. Casdoor does not return it, so a change made outside Terraform does not show in the plan. One set outside Terraform is kept while this is omitted. An empty string clears it, and so does removing a configured one.
+- `password` (String, Sensitive) The database password. Casdoor does not return it, so a change made outside Terraform does not show in the plan. One set outside Terraform is kept as long as this is not changed. Changing it to an empty string clears it, and so does removing a configured one.
 - `port` (Number) The database port number.
 - `ssh_host` (String) The SSH host address.
 - `ssh_password` (String, Sensitive) The SSH password.

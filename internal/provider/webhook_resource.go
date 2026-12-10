@@ -333,7 +333,7 @@ func (r *WebhookResource) Create(ctx context.Context, req resource.CreateRequest
 			resp.Diagnostics.AddError("Error Converting Headers", err.Error())
 			return
 		}
-		plan.Headers = headersList
+		plan.Headers = keepEmptyList(plan.Headers, headersList)
 
 		eventsList, _ := types.ListValueFrom(ctx, types.StringType, createdWebhook.Events)
 		plan.Events = eventsList
@@ -386,7 +386,7 @@ func (r *WebhookResource) Read(ctx context.Context, req resource.ReadRequest, re
 		resp.Diagnostics.AddError("Error Converting Headers", err.Error())
 		return
 	}
-	state.Headers = headersList
+	state.Headers = keepEmptyList(state.Headers, headersList)
 
 	eventsList, _ := types.ListValueFrom(ctx, types.StringType, webhook.Events)
 	state.Events = eventsList

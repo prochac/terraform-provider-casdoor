@@ -24,10 +24,20 @@ func TestMergeObjects_nestedLists(t *testing.T) {
 			`{"providers":[{"name":"c"},{"name":"d"},{"name":"a"}]}`,
 			`{"providers":[{"name":"c","new":3},{"name":"d"},{"name":"a","new":1}]}`,
 		},
-		"same name": {
-			`{"signinItems":[{"name":"a","new":1},{"name":"a","new":2}]}`,
-			`{"signinItems":[{"name":"a"},{"name":"a"},{"name":"a"}]}`,
-			`{"signinItems":[{"name":"a","new":1},{"name":"a","new":2},{"name":"a"}]}`,
+		"same name, same fields": {
+			`{"signinItems":[{"name":"a","new":1,"x":1},{"name":"a","new":1,"x":2}]}`,
+			`{"signinItems":[{"name":"a"},{"name":"a"}]}`,
+			`{"signinItems":[{"name":"a","new":1},{"name":"a","new":1}]}`,
+		},
+		"same name inserted": {
+			`{"signinItems":[{"name":"a","new":1}]}`,
+			`{"signinItems":[{"name":"a"},{"name":"a"}]}`,
+			`{"signinItems":[{"name":"a"},{"name":"a"}]}`,
+		},
+		"same provider inserted": {
+			`{"providers":[{"name":"a","new":1}]}`,
+			`{"providers":[{"name":"a"},{"name":"a"}]}`,
+			`{"providers":[{"name":"a","new":1},{"name":"a","new":1}]}`,
 		},
 		"key of two fields": {
 			`{"managedAccounts":[{"application":"x","username":"a","new":1}]}`,

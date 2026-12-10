@@ -30,6 +30,7 @@ var (
 	_ resource.Resource                = &ApplicationResource{}
 	_ resource.ResourceWithConfigure   = &ApplicationResource{}
 	_ resource.ResourceWithImportState = &ApplicationResource{}
+	_ resource.ResourceWithModifyPlan  = &ApplicationResource{}
 )
 
 // ApplicationResource defines the resource implementation.
@@ -1172,25 +1173,31 @@ func applicationPlanToSDK(ctx context.Context, app *casdoorsdk.Application, plan
 		if diags.HasError() {
 			return diags
 		}
-		current := newItemsByKey(app.Providers, func(i *casdoorsdk.ProviderItem) string { return i.Name })
+		names := make([]string, 0, len(providerModels))
+		for _, p := range providerModels {
+			names = append(names, p.Name.ValueString())
+		}
+		// The bindingRule is about the provider, and losing an empty one would
+		// link accounts by email and phone again.
+		items := newListItems(app.Providers, func(i *casdoorsdk.ProviderItem) string { return i.Name }, names, true)
 		for _, p := range providerModels {
 			var countryCodes []string
 			if !p.CountryCodes.IsNull() {
 				diags.Append(p.CountryCodes.ElementsAs(ctx, &countryCodes, false)...)
 			}
-			item := current.take(p.Name.ValueString())
-			item.Owner = p.Owner.ValueString()
-			item.Name = p.Name.ValueString()
-			item.CanSignUp = p.CanSignUp.ValueBool()
-			item.CanSignIn = p.CanSignIn.ValueBool()
-			item.CanUnlink = p.CanUnlink.ValueBool()
-			item.Prompted = p.Prompted.ValueBool()
-			item.Rule = p.Rule.ValueString()
-			item.SignupGroup = p.SignupGroup.ValueString()
-			item.CountryCodes = countryCodes
-			// The provider itself, which Casdoor adds to its answers.
-			item.Provider = nil
-			providers = append(providers, item)
+			providers = append(providers, items.build(p.Name.ValueString(), func(item *casdoorsdk.ProviderItem) {
+				item.Owner = p.Owner.ValueString()
+				item.Name = p.Name.ValueString()
+				item.CanSignUp = p.CanSignUp.ValueBool()
+				item.CanSignIn = p.CanSignIn.ValueBool()
+				item.CanUnlink = p.CanUnlink.ValueBool()
+				item.Prompted = p.Prompted.ValueBool()
+				item.Rule = p.Rule.ValueString()
+				item.SignupGroup = p.SignupGroup.ValueString()
+				item.CountryCodes = countryCodes
+				// The provider itself, which Casdoor adds to its answers.
+				item.Provider = nil
+			}))
 		}
 	}
 
@@ -1286,13 +1293,17 @@ func applicationPlanToSDK(ctx context.Context, app *casdoorsdk.Application, plan
 		if diags.HasError() {
 			return diags
 		}
-		current := newItemsByKey(app.TokenAttributes, func(i *casdoorsdk.JwtItem) string { return i.Name })
+		names := make([]string, 0, len(jwtModels))
 		for _, j := range jwtModels {
-			item := current.take(j.Name.ValueString())
-			item.Name = j.Name.ValueString()
-			item.Value = j.Value.ValueString()
-			item.Type = j.Type.ValueString()
-			tokenAttributes = append(tokenAttributes, item)
+			names = append(names, j.Name.ValueString())
+		}
+		items := newListItems(app.TokenAttributes, func(i *casdoorsdk.JwtItem) string { return i.Name }, names, false)
+		for _, j := range jwtModels {
+			tokenAttributes = append(tokenAttributes, items.build(j.Name.ValueString(), func(item *casdoorsdk.JwtItem) {
+				item.Name = j.Name.ValueString()
+				item.Value = j.Value.ValueString()
+				item.Type = j.Type.ValueString()
+			}))
 		}
 	}
 
@@ -1494,25 +1505,25 @@ func (r *ApplicationResource) Create(ctx context.Context, req resource.CreateReq
 
 	// RedirectURIs
 	if plan.RedirectURIs.IsUnknown() {
-		plan.RedirectURIs, d = stringListFromSDK(ctx, createdApp.RedirectUris)
+		plan.RedirectURIs, d = stringListState(ctx, plan.RedirectURIs, createdApp.RedirectUris)
 		resp.Diagnostics.Append(d...)
 	}
 
 	// GrantTypes
 	if plan.GrantTypes.IsUnknown() {
-		plan.GrantTypes, d = stringListFromSDK(ctx, createdApp.GrantTypes)
+		plan.GrantTypes, d = stringListState(ctx, plan.GrantTypes, createdApp.GrantTypes)
 		resp.Diagnostics.Append(d...)
 	}
 
 	// TokenFields
 	if plan.TokenFields.IsUnknown() {
-		plan.TokenFields, d = stringListFromSDK(ctx, createdApp.TokenFields)
+		plan.TokenFields, d = stringListState(ctx, plan.TokenFields, createdApp.TokenFields)
 		resp.Diagnostics.Append(d...)
 	}
 
 	// Tags
 	if plan.Tags.IsUnknown() {
-		plan.Tags, d = stringListFromSDK(ctx, createdApp.Tags)
+		plan.Tags, d = stringListState(ctx, plan.Tags, createdApp.Tags)
 		resp.Diagnostics.Append(d...)
 	}
 
@@ -1554,7 +1565,7 @@ func (r *ApplicationResource) Create(ctx context.Context, req resource.CreateReq
 			resp.Diagnostics.Append(diags...)
 			plan.Providers = providerList
 		} else {
-			plan.Providers = types.ListNull(types.ObjectType{AttrTypes: ProviderItemAttrTypes()})
+			plan.Providers = keepEmptyList(plan.Providers, types.ListNull(types.ObjectType{AttrTypes: ProviderItemAttrTypes()}))
 		}
 	}
 
@@ -1575,7 +1586,7 @@ func (r *ApplicationResource) Create(ctx context.Context, req resource.CreateReq
 			resp.Diagnostics.Append(diags...)
 			plan.SigninMethods = methodList
 		} else {
-			plan.SigninMethods = types.ListNull(types.ObjectType{AttrTypes: SigninMethodAttrTypes()})
+			plan.SigninMethods = keepEmptyList(plan.SigninMethods, types.ListNull(types.ObjectType{AttrTypes: SigninMethodAttrTypes()}))
 		}
 	}
 
@@ -1612,7 +1623,7 @@ func (r *ApplicationResource) Create(ctx context.Context, req resource.CreateReq
 			resp.Diagnostics.Append(diags...)
 			plan.SignupItems = itemList
 		} else {
-			plan.SignupItems = types.ListNull(types.ObjectType{AttrTypes: SignupItemAttrTypes()})
+			plan.SignupItems = keepEmptyList(plan.SignupItems, types.ListNull(types.ObjectType{AttrTypes: SignupItemAttrTypes()}))
 		}
 	}
 
@@ -1637,7 +1648,7 @@ func (r *ApplicationResource) Create(ctx context.Context, req resource.CreateReq
 			resp.Diagnostics.Append(diags...)
 			plan.SigninItems = itemList
 		} else {
-			plan.SigninItems = types.ListNull(types.ObjectType{AttrTypes: SigninItemAttrTypes()})
+			plan.SigninItems = keepEmptyList(plan.SigninItems, types.ListNull(types.ObjectType{AttrTypes: SigninItemAttrTypes()}))
 		}
 	}
 
@@ -1658,7 +1669,7 @@ func (r *ApplicationResource) Create(ctx context.Context, req resource.CreateReq
 			resp.Diagnostics.Append(diags...)
 			plan.SamlAttributes = samlList
 		} else {
-			plan.SamlAttributes = types.ListNull(types.ObjectType{AttrTypes: SamlItemAttrTypes()})
+			plan.SamlAttributes = keepEmptyList(plan.SamlAttributes, types.ListNull(types.ObjectType{AttrTypes: SamlItemAttrTypes()}))
 		}
 	}
 
@@ -1679,7 +1690,7 @@ func (r *ApplicationResource) Create(ctx context.Context, req resource.CreateReq
 			resp.Diagnostics.Append(diags...)
 			plan.TokenAttributes = jwtList
 		} else {
-			plan.TokenAttributes = types.ListNull(types.ObjectType{AttrTypes: JwtItemAttrTypes()})
+			plan.TokenAttributes = keepEmptyList(plan.TokenAttributes, types.ListNull(types.ObjectType{AttrTypes: JwtItemAttrTypes()}))
 		}
 	}
 
@@ -1709,12 +1720,12 @@ func (r *ApplicationResource) Create(ctx context.Context, req resource.CreateReq
 			resp.Diagnostics.Append(diags...)
 			plan.Scopes = scopeList
 		} else {
-			plan.Scopes = types.ListNull(types.ObjectType{AttrTypes: ScopeItemAttrTypes()})
+			plan.Scopes = keepEmptyList(plan.Scopes, types.ListNull(types.ObjectType{AttrTypes: ScopeItemAttrTypes()}))
 		}
 	}
 	// OtherDomains
 	if plan.OtherDomains.IsUnknown() || plan.OtherDomains.IsNull() {
-		plan.OtherDomains, d = stringListFromSDK(ctx, createdApp.OtherDomains)
+		plan.OtherDomains, d = stringListState(ctx, plan.OtherDomains, createdApp.OtherDomains)
 		resp.Diagnostics.Append(d...)
 	}
 
@@ -1824,13 +1835,13 @@ func (r *ApplicationResource) Read(ctx context.Context, req resource.ReadRequest
 
 	// Convert string slices to list types
 	var d diag.Diagnostics
-	state.RedirectURIs, d = stringListFromSDK(ctx, app.RedirectUris)
+	state.RedirectURIs, d = stringListState(ctx, state.RedirectURIs, app.RedirectUris)
 	resp.Diagnostics.Append(d...)
-	state.GrantTypes, d = stringListFromSDK(ctx, app.GrantTypes)
+	state.GrantTypes, d = stringListState(ctx, state.GrantTypes, app.GrantTypes)
 	resp.Diagnostics.Append(d...)
-	state.TokenFields, d = stringListFromSDK(ctx, app.TokenFields)
+	state.TokenFields, d = stringListState(ctx, state.TokenFields, app.TokenFields)
 	resp.Diagnostics.Append(d...)
-	state.Tags, d = stringListFromSDK(ctx, app.Tags)
+	state.Tags, d = stringListState(ctx, state.Tags, app.Tags)
 	resp.Diagnostics.Append(d...)
 
 	// Convert ThemeData to object type
@@ -1878,7 +1889,7 @@ func (r *ApplicationResource) Read(ctx context.Context, req resource.ReadRequest
 		resp.Diagnostics.Append(diags...)
 		state.Providers = providerList
 	} else {
-		state.Providers = types.ListNull(types.ObjectType{AttrTypes: ProviderItemAttrTypes()})
+		state.Providers = keepEmptyList(state.Providers, types.ListNull(types.ObjectType{AttrTypes: ProviderItemAttrTypes()}))
 	}
 
 	// Convert SigninMethods to list of objects
@@ -1897,7 +1908,7 @@ func (r *ApplicationResource) Read(ctx context.Context, req resource.ReadRequest
 		resp.Diagnostics.Append(diags...)
 		state.SigninMethods = methodList
 	} else {
-		state.SigninMethods = types.ListNull(types.ObjectType{AttrTypes: SigninMethodAttrTypes()})
+		state.SigninMethods = keepEmptyList(state.SigninMethods, types.ListNull(types.ObjectType{AttrTypes: SigninMethodAttrTypes()}))
 	}
 
 	// Convert SignupItems to list of objects
@@ -1932,7 +1943,7 @@ func (r *ApplicationResource) Read(ctx context.Context, req resource.ReadRequest
 		resp.Diagnostics.Append(diags...)
 		state.SignupItems = itemList
 	} else {
-		state.SignupItems = types.ListNull(types.ObjectType{AttrTypes: SignupItemAttrTypes()})
+		state.SignupItems = keepEmptyList(state.SignupItems, types.ListNull(types.ObjectType{AttrTypes: SignupItemAttrTypes()}))
 	}
 
 	// Convert SigninItems to list of objects
@@ -1955,7 +1966,7 @@ func (r *ApplicationResource) Read(ctx context.Context, req resource.ReadRequest
 		resp.Diagnostics.Append(diags...)
 		state.SigninItems = itemList
 	} else {
-		state.SigninItems = types.ListNull(types.ObjectType{AttrTypes: SigninItemAttrTypes()})
+		state.SigninItems = keepEmptyList(state.SigninItems, types.ListNull(types.ObjectType{AttrTypes: SigninItemAttrTypes()}))
 	}
 
 	// Convert SamlAttributes to list of objects
@@ -1974,7 +1985,7 @@ func (r *ApplicationResource) Read(ctx context.Context, req resource.ReadRequest
 		resp.Diagnostics.Append(diags...)
 		state.SamlAttributes = samlList
 	} else {
-		state.SamlAttributes = types.ListNull(types.ObjectType{AttrTypes: SamlItemAttrTypes()})
+		state.SamlAttributes = keepEmptyList(state.SamlAttributes, types.ListNull(types.ObjectType{AttrTypes: SamlItemAttrTypes()}))
 	}
 
 	// Convert TokenAttributes to list of objects
@@ -1993,7 +2004,7 @@ func (r *ApplicationResource) Read(ctx context.Context, req resource.ReadRequest
 		resp.Diagnostics.Append(diags...)
 		state.TokenAttributes = jwtList
 	} else {
-		state.TokenAttributes = types.ListNull(types.ObjectType{AttrTypes: JwtItemAttrTypes()})
+		state.TokenAttributes = keepEmptyList(state.TokenAttributes, types.ListNull(types.ObjectType{AttrTypes: JwtItemAttrTypes()}))
 	}
 
 	// Convert Scopes to list of objects
@@ -2021,11 +2032,11 @@ func (r *ApplicationResource) Read(ctx context.Context, req resource.ReadRequest
 		resp.Diagnostics.Append(diags...)
 		state.Scopes = scopeList
 	} else {
-		state.Scopes = types.ListNull(types.ObjectType{AttrTypes: ScopeItemAttrTypes()})
+		state.Scopes = keepEmptyList(state.Scopes, types.ListNull(types.ObjectType{AttrTypes: ScopeItemAttrTypes()}))
 	}
 
 	// Convert OtherDomains
-	state.OtherDomains, d = stringListFromSDK(ctx, app.OtherDomains)
+	state.OtherDomains, d = stringListState(ctx, state.OtherDomains, app.OtherDomains)
 	resp.Diagnostics.Append(d...)
 
 	if resp.Diagnostics.HasError() {
@@ -2087,44 +2098,51 @@ func (r *ApplicationResource) Update(ctx context.Context, req resource.UpdateReq
 
 	// Set list values to null if empty to match plan.
 	if len(app.RedirectUris) == 0 {
-		plan.RedirectURIs = types.ListNull(types.StringType)
+		plan.RedirectURIs = keepEmptyList(plan.RedirectURIs, types.ListNull(types.StringType))
 	}
 	if len(app.GrantTypes) == 0 {
-		plan.GrantTypes = types.ListNull(types.StringType)
+		plan.GrantTypes = keepEmptyList(plan.GrantTypes, types.ListNull(types.StringType))
 	}
 	if len(app.TokenFields) == 0 {
-		plan.TokenFields = types.ListNull(types.StringType)
+		plan.TokenFields = keepEmptyList(plan.TokenFields, types.ListNull(types.StringType))
 	}
 	if len(app.Tags) == 0 {
-		plan.Tags = types.ListNull(types.StringType)
+		plan.Tags = keepEmptyList(plan.Tags, types.ListNull(types.StringType))
 	}
 	if len(app.SamlAttributes) == 0 {
-		plan.SamlAttributes = types.ListNull(types.ObjectType{AttrTypes: SamlItemAttrTypes()})
+		plan.SamlAttributes = keepEmptyList(plan.SamlAttributes, types.ListNull(types.ObjectType{AttrTypes: SamlItemAttrTypes()}))
 	}
 	if len(app.TokenAttributes) == 0 {
-		plan.TokenAttributes = types.ListNull(types.ObjectType{AttrTypes: JwtItemAttrTypes()})
+		plan.TokenAttributes = keepEmptyList(plan.TokenAttributes, types.ListNull(types.ObjectType{AttrTypes: JwtItemAttrTypes()}))
 	}
 	if len(app.Providers) == 0 {
-		plan.Providers = types.ListNull(types.ObjectType{AttrTypes: ProviderItemAttrTypes()})
+		plan.Providers = keepEmptyList(plan.Providers, types.ListNull(types.ObjectType{AttrTypes: ProviderItemAttrTypes()}))
 	}
 	if len(app.SigninMethods) == 0 {
-		plan.SigninMethods = types.ListNull(types.ObjectType{AttrTypes: SigninMethodAttrTypes()})
+		plan.SigninMethods = keepEmptyList(plan.SigninMethods, types.ListNull(types.ObjectType{AttrTypes: SigninMethodAttrTypes()}))
 	}
 	if len(app.SignupItems) == 0 {
-		plan.SignupItems = types.ListNull(types.ObjectType{AttrTypes: SignupItemAttrTypes()})
+		plan.SignupItems = keepEmptyList(plan.SignupItems, types.ListNull(types.ObjectType{AttrTypes: SignupItemAttrTypes()}))
 	}
 	if len(app.SigninItems) == 0 {
-		plan.SigninItems = types.ListNull(types.ObjectType{AttrTypes: SigninItemAttrTypes()})
+		plan.SigninItems = keepEmptyList(plan.SigninItems, types.ListNull(types.ObjectType{AttrTypes: SigninItemAttrTypes()}))
 	}
 	if len(app.Scopes) == 0 {
-		plan.Scopes = types.ListNull(types.ObjectType{AttrTypes: ScopeItemAttrTypes()})
+		plan.Scopes = keepEmptyList(plan.Scopes, types.ListNull(types.ObjectType{AttrTypes: ScopeItemAttrTypes()}))
 	}
 	if len(app.OtherDomains) == 0 {
-		plan.OtherDomains = types.ListNull(types.StringType)
+		plan.OtherDomains = keepEmptyList(plan.OtherDomains, types.ListNull(types.StringType))
 	}
 
 	plan.ID = types.StringValue(plan.Owner.ValueString() + "/" + plan.Name.ValueString())
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
+}
+
+// ModifyPlan warns about nested entries that an update cannot tell apart.
+func (r *ApplicationResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	warnDuplicateNames(ctx, req, resp, "providers", "bindingRule or skipMfa")
+	warnDuplicateNames(ctx, req, resp, "signin_methods", "skipMfa")
+	warnDuplicateNames(ctx, req, resp, "token_attributes", "category")
 }
 
 func (r *ApplicationResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {

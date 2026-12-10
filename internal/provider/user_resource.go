@@ -4,8 +4,8 @@ package provider
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -1517,32 +1517,32 @@ func (r *UserResource) Create(ctx context.Context, req resource.CreateRequest, r
 		}
 	}
 
-	plan.Groups, diags = stringListFromSDK(ctx, user.Groups)
+	plan.Groups, diags = stringListState(ctx, plan.Groups, user.Groups)
 	resp.Diagnostics.Append(diags...)
-	plan.Address, diags = stringListFromSDK(ctx, user.Address)
+	plan.Address, diags = stringListState(ctx, plan.Address, user.Address)
 	resp.Diagnostics.Append(diags...)
-	plan.RecoveryCodes, diags = stringListFromSDK(ctx, user.RecoveryCodes)
+	plan.RecoveryCodes, diags = stringListState(ctx, plan.RecoveryCodes, user.RecoveryCodes)
 	resp.Diagnostics.Append(diags...)
 	if len(user.Properties) == 0 {
 		plan.Properties = types.MapValueMust(types.StringType, map[string]attr.Value{})
 	}
 	if len(user.Addresses) == 0 {
-		plan.Addresses = types.ListNull(types.ObjectType{AttrTypes: AddressAttrTypes()})
+		plan.Addresses = keepEmptyList(plan.Addresses, types.ListNull(types.ObjectType{AttrTypes: AddressAttrTypes()}))
 	}
 	if len(user.ManagedAccounts) == 0 {
-		plan.ManagedAccounts = types.ListNull(types.ObjectType{AttrTypes: ManagedAccountAttrTypes()})
+		plan.ManagedAccounts = keepEmptyList(plan.ManagedAccounts, types.ListNull(types.ObjectType{AttrTypes: ManagedAccountAttrTypes()}))
 	}
 	if len(user.MfaAccounts) == 0 {
-		plan.MfaAccounts = types.ListNull(types.ObjectType{AttrTypes: MfaAccountAttrTypes()})
+		plan.MfaAccounts = keepEmptyList(plan.MfaAccounts, types.ListNull(types.ObjectType{AttrTypes: MfaAccountAttrTypes()}))
 	}
 	if len(user.MfaItems) == 0 {
-		plan.MfaItems = types.ListNull(types.ObjectType{AttrTypes: MfaItemAttrTypes()})
+		plan.MfaItems = keepEmptyList(plan.MfaItems, types.ListNull(types.ObjectType{AttrTypes: MfaItemAttrTypes()}))
 	}
 	if len(user.FaceIds) == 0 {
-		plan.FaceIds = types.ListNull(types.ObjectType{AttrTypes: FaceIdAttrTypes()})
+		plan.FaceIds = keepEmptyList(plan.FaceIds, types.ListNull(types.ObjectType{AttrTypes: FaceIdAttrTypes()}))
 	}
 	if len(user.Cart) == 0 {
-		plan.Cart = types.ListNull(types.ObjectType{AttrTypes: ProductInfoAttrTypes()})
+		plan.Cart = keepEmptyList(plan.Cart, types.ListNull(types.ObjectType{AttrTypes: ProductInfoAttrTypes()}))
 	}
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
@@ -1681,7 +1681,7 @@ func (r *UserResource) Read(ctx context.Context, req resource.ReadRequest, resp 
 
 	// Read address ([]string).
 	var diags diag.Diagnostics
-	state.Address, diags = stringListFromSDK(ctx, user.Address)
+	state.Address, diags = stringListState(ctx, state.Address, user.Address)
 	resp.Diagnostics.Append(diags...)
 
 	// Read addresses ([]*Address).
@@ -1704,22 +1704,13 @@ func (r *UserResource) Read(ctx context.Context, req resource.ReadRequest, resp 
 		resp.Diagnostics.Append(diags...)
 		state.Addresses = list
 	} else {
-		state.Addresses = types.ListNull(types.ObjectType{AttrTypes: AddressAttrTypes()})
+		state.Addresses = keepEmptyList(state.Addresses, types.ListNull(types.ObjectType{AttrTypes: AddressAttrTypes()}))
 	}
 
 	// Read managed_accounts. Casdoor 4.29+ masks the passwords. One the state
 	// does not know stays masked, which an update sends back as unchanged.
 	if len(user.ManagedAccounts) > 0 {
-		var priorAccounts []ManagedAccountModel
-		resp.Diagnostics.Append(state.ManagedAccounts.ElementsAs(ctx, &priorAccounts, false)...)
-		for i, item := range user.ManagedAccounts {
-			for _, prior := range priorAccounts {
-				if item.Password == maskedSecret && prior.Password.ValueString() != "" &&
-					prior.Application.ValueString() == item.Application && prior.Username.ValueString() == item.Username {
-					user.ManagedAccounts[i].Password = prior.Password.ValueString()
-				}
-			}
-		}
+		resp.Diagnostics.Append(unmaskManagedAccounts(ctx, req.Private, resp.Private, state.ManagedAccounts, user.ManagedAccounts)...)
 		objList := make([]attr.Value, 0, len(user.ManagedAccounts))
 		for _, item := range user.ManagedAccounts {
 			obj, diags := types.ObjectValue(ManagedAccountAttrTypes(), map[string]attr.Value{
@@ -1735,7 +1726,7 @@ func (r *UserResource) Read(ctx context.Context, req resource.ReadRequest, resp 
 		resp.Diagnostics.Append(diags...)
 		state.ManagedAccounts = list
 	} else {
-		state.ManagedAccounts = types.ListNull(types.ObjectType{AttrTypes: ManagedAccountAttrTypes()})
+		state.ManagedAccounts = keepEmptyList(state.ManagedAccounts, types.ListNull(types.ObjectType{AttrTypes: ManagedAccountAttrTypes()}))
 	}
 
 	// Read mfa_accounts.
@@ -1755,7 +1746,7 @@ func (r *UserResource) Read(ctx context.Context, req resource.ReadRequest, resp 
 		resp.Diagnostics.Append(diags...)
 		state.MfaAccounts = list
 	} else {
-		state.MfaAccounts = types.ListNull(types.ObjectType{AttrTypes: MfaAccountAttrTypes()})
+		state.MfaAccounts = keepEmptyList(state.MfaAccounts, types.ListNull(types.ObjectType{AttrTypes: MfaAccountAttrTypes()}))
 	}
 
 	// Read mfa_items.
@@ -1773,7 +1764,7 @@ func (r *UserResource) Read(ctx context.Context, req resource.ReadRequest, resp 
 		resp.Diagnostics.Append(diags...)
 		state.MfaItems = list
 	} else {
-		state.MfaItems = types.ListNull(types.ObjectType{AttrTypes: MfaItemAttrTypes()})
+		state.MfaItems = keepEmptyList(state.MfaItems, types.ListNull(types.ObjectType{AttrTypes: MfaItemAttrTypes()}))
 	}
 
 	// Read face_ids.
@@ -1802,7 +1793,7 @@ func (r *UserResource) Read(ctx context.Context, req resource.ReadRequest, resp 
 		resp.Diagnostics.Append(diags...)
 		state.FaceIds = list
 	} else {
-		state.FaceIds = types.ListNull(types.ObjectType{AttrTypes: FaceIdAttrTypes()})
+		state.FaceIds = keepEmptyList(state.FaceIds, types.ListNull(types.ObjectType{AttrTypes: FaceIdAttrTypes()}))
 	}
 
 	// Read cart.
@@ -1829,11 +1820,11 @@ func (r *UserResource) Read(ctx context.Context, req resource.ReadRequest, resp 
 		resp.Diagnostics.Append(diags...)
 		state.Cart = list
 	} else {
-		state.Cart = types.ListNull(types.ObjectType{AttrTypes: ProductInfoAttrTypes()})
+		state.Cart = keepEmptyList(state.Cart, types.ListNull(types.ObjectType{AttrTypes: ProductInfoAttrTypes()}))
 	}
 
 	// Read recovery_codes.
-	state.RecoveryCodes, diags = stringListFromSDK(ctx, user.RecoveryCodes)
+	state.RecoveryCodes, diags = stringListState(ctx, state.RecoveryCodes, user.RecoveryCodes)
 	resp.Diagnostics.Append(diags...)
 
 	// Read properties.
@@ -1846,7 +1837,7 @@ func (r *UserResource) Read(ctx context.Context, req resource.ReadRequest, resp 
 	}
 
 	// Read groups.
-	state.Groups, diags = stringListFromSDK(ctx, user.Groups)
+	state.Groups, diags = stringListState(ctx, state.Groups, user.Groups)
 	resp.Diagnostics.Append(diags...)
 
 	if resp.Diagnostics.HasError() {
@@ -1893,8 +1884,12 @@ func (r *UserResource) Update(ctx context.Context, req resource.UpdateRequest, r
 
 	// The password is set on its own above, so update-user gets neither it
 	// nor its type. The internal Id is immutable and kept as Casdoor has it.
-	passwordType := user.PasswordType
+	passwordType, masked := user.PasswordType, user.ManagedAccounts
 	resp.Diagnostics.Append(userPlanToSDK(ctx, user, plan, state.SocialLogins, plan.CreatedTime.ValueString(), user.UpdatedTime, user.Id)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	resp.Diagnostics.Append(keepManagedAccounts(ctx, state.ManagedAccounts, masked, user.ManagedAccounts)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -1934,34 +1929,34 @@ func (r *UserResource) Update(ctx context.Context, req resource.UpdateRequest, r
 	}
 
 	if len(user.Groups) == 0 {
-		plan.Groups = types.ListNull(types.StringType)
+		plan.Groups = keepEmptyList(plan.Groups, types.ListNull(types.StringType))
 	}
 	if len(user.Address) == 0 {
-		plan.Address = types.ListNull(types.StringType)
+		plan.Address = keepEmptyList(plan.Address, types.ListNull(types.StringType))
 	}
 	if len(user.RecoveryCodes) == 0 {
-		plan.RecoveryCodes = types.ListNull(types.StringType)
+		plan.RecoveryCodes = keepEmptyList(plan.RecoveryCodes, types.ListNull(types.StringType))
 	}
 	if len(user.Properties) == 0 {
 		plan.Properties = types.MapValueMust(types.StringType, map[string]attr.Value{})
 	}
 	if len(user.Addresses) == 0 {
-		plan.Addresses = types.ListNull(types.ObjectType{AttrTypes: AddressAttrTypes()})
+		plan.Addresses = keepEmptyList(plan.Addresses, types.ListNull(types.ObjectType{AttrTypes: AddressAttrTypes()}))
 	}
 	if len(user.ManagedAccounts) == 0 {
-		plan.ManagedAccounts = types.ListNull(types.ObjectType{AttrTypes: ManagedAccountAttrTypes()})
+		plan.ManagedAccounts = keepEmptyList(plan.ManagedAccounts, types.ListNull(types.ObjectType{AttrTypes: ManagedAccountAttrTypes()}))
 	}
 	if len(user.MfaAccounts) == 0 {
-		plan.MfaAccounts = types.ListNull(types.ObjectType{AttrTypes: MfaAccountAttrTypes()})
+		plan.MfaAccounts = keepEmptyList(plan.MfaAccounts, types.ListNull(types.ObjectType{AttrTypes: MfaAccountAttrTypes()}))
 	}
 	if len(user.MfaItems) == 0 {
-		plan.MfaItems = types.ListNull(types.ObjectType{AttrTypes: MfaItemAttrTypes()})
+		plan.MfaItems = keepEmptyList(plan.MfaItems, types.ListNull(types.ObjectType{AttrTypes: MfaItemAttrTypes()}))
 	}
 	if len(user.FaceIds) == 0 {
-		plan.FaceIds = types.ListNull(types.ObjectType{AttrTypes: FaceIdAttrTypes()})
+		plan.FaceIds = keepEmptyList(plan.FaceIds, types.ListNull(types.ObjectType{AttrTypes: FaceIdAttrTypes()}))
 	}
 	if len(user.Cart) == 0 {
-		plan.Cart = types.ListNull(types.ObjectType{AttrTypes: ProductInfoAttrTypes()})
+		plan.Cart = keepEmptyList(plan.Cart, types.ListNull(types.ObjectType{AttrTypes: ProductInfoAttrTypes()}))
 	}
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
@@ -2047,6 +2042,8 @@ func (r *UserResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRe
 		return
 	}
 
+	resp.Diagnostics.Append(warnUnmanagedAccounts(ctx, req)...)
+
 	if plan.Password.Equal(state.Password) || plan.Password.IsNull() {
 		server, diags := getPrivatePasswordType(ctx, req.Private)
 		resp.Diagnostics.Append(diags...)
@@ -2107,12 +2104,6 @@ func (r *UserResource) setPassword(diags *diag.Diagnostics, owner, name, passwor
 // tells a password_type that Casdoor ignored from one that changed since.
 const privatePasswordType = "password_type"
 
-// privateState is the provider's private data of a resource.
-type privateState interface {
-	GetKey(ctx context.Context, key string) ([]byte, diag.Diagnostics)
-	SetKey(ctx context.Context, key string, value []byte) diag.Diagnostics
-}
-
 // resolvePasswordType sets an unconfigured password type to the one the server
 // has. A configured one stays in the state even if Casdoor ignored it, which it
 // does unless the password is already hashed: otherwise every plan would show
@@ -2125,7 +2116,7 @@ func resolvePasswordType(ctx context.Context, private privateState, plan *UserRe
 	} else if plan.PasswordType.ValueString() != server {
 		diags.Append(ignoredPasswordType(server, plan.PasswordType))
 	}
-	diags.Append(setPrivatePasswordType(ctx, private, server)...)
+	diags.Append(setPrivate(ctx, private, privatePasswordType, server)...)
 
 	return diags
 }
@@ -2134,7 +2125,7 @@ func resolvePasswordType(ctx context.Context, private privateState, plan *UserRe
 // has, unless the state has one that Casdoor ignored and nothing changed since.
 func readPasswordType(ctx context.Context, prior, private privateState, state types.String, server string) (types.String, diag.Diagnostics) {
 	last, diags := getPrivatePasswordType(ctx, prior)
-	diags.Append(setPrivatePasswordType(ctx, private, server)...)
+	diags.Append(setPrivate(ctx, private, privatePasswordType, server)...)
 
 	// State of v0.1.0 has no private data. "plain" was the type that made it
 	// create users with a password Casdoor hashed itself.
@@ -2146,24 +2137,10 @@ func readPasswordType(ctx context.Context, prior, private privateState, state ty
 }
 
 func getPrivatePasswordType(ctx context.Context, private privateState) (string, diag.Diagnostics) {
-	data, diags := private.GetKey(ctx, privatePasswordType)
 	var passwordType string
-	if len(data) > 0 {
-		if err := json.Unmarshal(data, &passwordType); err != nil {
-			diags.AddError("Error Reading Private State", err.Error())
-		}
-	}
+	_, diags := getPrivate(ctx, private, privatePasswordType, &passwordType)
 
 	return passwordType, diags
-}
-
-func setPrivatePasswordType(ctx context.Context, private privateState, passwordType string) diag.Diagnostics {
-	data, err := json.Marshal(passwordType)
-	if err != nil {
-		return diag.Diagnostics{diag.NewErrorDiagnostic("Error Writing Private State", err.Error())}
-	}
-
-	return private.SetKey(ctx, privatePasswordType, data)
 }
 
 func ignoredPasswordType(server string, configured types.String) diag.Diagnostic {
@@ -2173,4 +2150,83 @@ func ignoredPasswordType(server string, configured types.String) diag.Diagnostic
 		fmt.Sprintf("Casdoor hashes passwords with the organization's password type, so this one is stored as %q, not as %q. "+
 			"Remove password_type from the configuration.", server, configured.ValueString()),
 	)
+}
+
+// managedAccountPath identifies the password of a managed account in the
+// secretRecord.
+func managedAccountPath(application, username string) string {
+	return fmt.Sprintf("managed_accounts[%q].password", application+"/"+username)
+}
+
+// managedAccountPasswords returns the passwords of a managed_accounts list.
+func managedAccountPasswords(ctx context.Context, list types.List) (map[string]types.String, diag.Diagnostics) {
+	var accounts []ManagedAccountModel
+	passwords := make(map[string]types.String)
+	if list.IsNull() || list.IsUnknown() {
+		return passwords, nil
+	}
+	diags := list.ElementsAs(ctx, &accounts, false)
+	for _, account := range accounts {
+		passwords[managedAccountPath(account.Application.ValueString(), account.Username.ValueString())] = account.Password
+	}
+
+	return passwords, diags
+}
+
+// unmaskManagedAccounts replaces masked passwords by those in the state. One
+// the state does not know stays masked, which an update sends back as
+// unchanged.
+func unmaskManagedAccounts(ctx context.Context, prior, private privateState, state types.List, accounts []casdoorsdk.ManagedAccount) diag.Diagnostics {
+	secrets, diags := newSecretReader(ctx, prior)
+	passwords, d := managedAccountPasswords(ctx, state)
+	diags.Append(d...)
+
+	for i, account := range accounts {
+		name := managedAccountPath(account.Application, account.Username)
+		password, ok := passwords[name]
+		// v0.1.0 wrote the mask to the state also for configured accounts.
+		if !ok || account.Password != maskedSecret || secrets.known && password.ValueString() == maskedSecret {
+			continue
+		}
+		accounts[i].Password = secrets.read(name, password, account.Password).ValueString()
+	}
+	diags.Append(secrets.save(ctx, private)...)
+
+	return diags
+}
+
+// keepManagedAccounts keeps masked passwords of planned accounts whose empty
+// password did not change, see secretToSDK.
+func keepManagedAccounts(ctx context.Context, state types.List, server, planned []casdoorsdk.ManagedAccount) diag.Diagnostics {
+	passwords, diags := managedAccountPasswords(ctx, state)
+	for i, account := range planned {
+		name := managedAccountPath(account.Application, account.Username)
+		for _, current := range server {
+			if managedAccountPath(current.Application, current.Username) == name {
+				planned[i].Password = secretToSDK(current.Password, types.StringValue(account.Password), passwords[name])
+			}
+		}
+	}
+
+	return diags
+}
+
+func warnUnmanagedAccounts(ctx context.Context, req resource.ModifyPlanRequest) diag.Diagnostics {
+	var diags diag.Diagnostics
+	var record secretRecord
+	_, d := getPrivate(ctx, req.Private, privateSecrets, &record)
+	diags.Append(d...)
+	var config types.List
+	diags.Append(req.Config.GetAttribute(ctx, path.Root("managed_accounts"), &config)...)
+	passwords, d := managedAccountPasswords(ctx, config)
+	diags.Append(d...)
+	for name, password := range passwords {
+		if !password.IsUnknown() && password.ValueString() == "" && slices.Contains(record.Unmanaged, name) {
+			diags.AddAttributeWarning(path.Root("managed_accounts"), "Secret Not Managed by Terraform",
+				fmt.Sprintf("%s is empty in the configuration, but Casdoor has a value that was set outside Terraform. It is kept. "+
+					"To clear it, apply any other value first and then the empty one.", name))
+		}
+	}
+
+	return diags
 }

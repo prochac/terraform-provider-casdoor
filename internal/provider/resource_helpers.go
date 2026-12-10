@@ -4,12 +4,20 @@ package provider
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"maps"
+	"reflect"
+	"slices"
+	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
+	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
@@ -69,16 +77,57 @@ const maskedSecret = "***"
 
 // secretDescription ends the description of attributes with secretDefault.
 const secretDescription = "Casdoor does not return it, so a change made outside Terraform does not show in the plan. " +
-	"One set outside Terraform is kept while this is omitted. " +
-	"An empty string clears it, and so does removing a configured one."
+	"One set outside Terraform is kept as long as this is not changed. " +
+	"Changing it to an empty string clears it, and so does removing a configured one."
+
+// privateSecrets is the key of secretRecord in the private state.
+const privateSecrets = "secrets"
+
+// secretRecord is what the state cannot tell about the secrets that Casdoor
+// masks. State written by v0.1.0 has none.
+type secretRecord struct {
+	// Omitted lists the secrets the configuration left out in the last apply or
+	// import. The state has "" for them if the server had none, as it has for
+	// one configured as "".
+	Omitted []string `json:"omitted"`
+	// Unmanaged lists the secrets that are "" in the state although the server
+	// has one.
+	Unmanaged []string `json:"unmanaged"`
+}
+
+// privateState is the provider's private data of a resource.
+type privateState interface {
+	GetKey(ctx context.Context, key string) ([]byte, diag.Diagnostics)
+	SetKey(ctx context.Context, key string, value []byte) diag.Diagnostics
+}
+
+func getPrivate(ctx context.Context, private privateState, key string, value any) (bool, diag.Diagnostics) {
+	data, diags := private.GetKey(ctx, key)
+	if len(data) == 0 {
+		return false, diags
+	}
+	if err := json.Unmarshal(data, value); err != nil {
+		diags.AddError("Error Reading Private State", err.Error())
+	}
+
+	return true, diags
+}
+
+func setPrivate(ctx context.Context, private privateState, key string, value any) diag.Diagnostics {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return diag.Diagnostics{diag.NewErrorDiagnostic("Error Writing Private State", err.Error())}
+	}
+
+	return private.SetKey(ctx, key, data)
+}
 
 // secretDefault plans an optional secret that the configuration leaves out.
 //
 // The state holds null for a secret the server has and Terraform does not know,
 // such as one set in the Casdoor console or on an imported object. It stays
 // null, which makes the update keep the secret. Anything else is planned empty,
-// so removing a secret from the configuration clears it. An explicitly empty
-// secret differs from null, so that the plan shows it clearing the server's.
+// so removing a secret from the configuration clears it.
 type secretDefault struct{}
 
 func (secretDefault) Description(context.Context) string {
@@ -89,8 +138,19 @@ func (m secretDefault) MarkdownDescription(ctx context.Context) string {
 	return m.Description(ctx)
 }
 
-func (secretDefault) PlanModifyString(_ context.Context, req planmodifier.StringRequest, resp *planmodifier.StringResponse) {
+func (secretDefault) PlanModifyString(ctx context.Context, req planmodifier.StringRequest, resp *planmodifier.StringResponse) {
 	if !req.ConfigValue.IsNull() {
+		if req.ConfigValue.IsUnknown() || req.ConfigValue.ValueString() != "" || req.StateValue.IsNull() || req.StateValue.ValueString() != "" {
+			return
+		}
+
+		var record secretRecord
+		_, diags := getPrivate(ctx, req.Private, privateSecrets, &record)
+		resp.Diagnostics.Append(diags...)
+		if slices.Contains(record.Unmanaged, req.Path.String()) {
+			resp.Diagnostics.Append(unmanagedSecret(req.Path))
+		}
+
 		return
 	}
 
@@ -101,17 +161,75 @@ func (secretDefault) PlanModifyString(_ context.Context, req planmodifier.String
 	}
 }
 
-// readSecret returns the state of a secret that Casdoor may have masked: the
-// value in the state, or null if the server has one that the state lacks.
-func readSecret(state types.String, server string) types.String {
+// unmanagedSecret warns about a secret that is configured as "", while the
+// server has one that Terraform did not set.
+func unmanagedSecret(p path.Path) diag.Diagnostic {
+	return diag.NewAttributeWarningDiagnostic(p, "Secret Not Managed by Terraform",
+		fmt.Sprintf("%s is empty in the configuration, but Casdoor has a value that was set outside Terraform. It is kept. "+
+			"Remove the attribute to leave the secret to Casdoor. To clear it, apply any other value first and then the empty one.", p))
+}
+
+// secretReader reads the secrets of a resource that Casdoor may have masked.
+type secretReader struct {
+	prior, record secretRecord
+	// known is false for state written by v0.1.0.
+	known bool
+}
+
+func newSecretReader(ctx context.Context, private privateState) (*secretReader, diag.Diagnostics) {
+	r := &secretReader{}
+	var diags diag.Diagnostics
+	r.known, diags = getPrivate(ctx, private, privateSecrets, &r.prior)
+	r.record.Omitted = r.prior.Omitted
+
+	return r, diags
+}
+
+// read returns the state of the secret of an attribute: the value in the state,
+// or null if the server has one that the configuration left out. One that was
+// configured as "" stays so. v0.1.0 did not tell the two apart, and an upgrade
+// must not plan to clear a secret.
+func (r *secretReader) read(attribute string, state types.String, server string) types.String {
 	if server != maskedSecret {
+		if state.IsNull() {
+			r.record.Omitted = append(r.record.Omitted, attribute)
+		}
+
 		return types.StringValue(server)
 	}
-	if state.ValueString() == "" || state.ValueString() == maskedSecret {
+	if state.IsNull() {
+		return state
+	}
+	// v0.1.0 wrote the mask of some attributes to the state.
+	if value := state.ValueString(); value != "" && value != maskedSecret {
+		return state
+	}
+	if slices.Contains(r.prior.Omitted, attribute) {
 		return types.StringNull()
 	}
+	r.record.Unmanaged = append(r.record.Unmanaged, attribute)
 
-	return state
+	return types.StringValue("")
+}
+
+func (r *secretReader) save(ctx context.Context, private privateState) diag.Diagnostics {
+	return setPrivate(ctx, private, privateSecrets, r.record)
+}
+
+// recordSecrets saves which secrets the applied configuration leaves out.
+func recordSecrets(ctx context.Context, private privateState, config tfsdk.Config, attributes ...string) diag.Diagnostics {
+	var diags diag.Diagnostics
+	var record secretRecord
+	for _, attribute := range attributes {
+		var value types.String
+		diags.Append(config.GetAttribute(ctx, path.Root(attribute), &value)...)
+		if value.IsNull() {
+			record.Omitted = append(record.Omitted, attribute)
+		}
+	}
+	diags.Append(setPrivate(ctx, private, privateSecrets, record)...)
+
+	return diags
 }
 
 // secretToSDK returns the secret to send for a planned one, given the state
@@ -120,8 +238,7 @@ func secretToSDK(server string, plan, state types.String) string {
 	if !isConfigured(plan) {
 		return server
 	}
-	// The state was not refreshed since the secret was set outside Terraform,
-	// so the plan could not show that it would be cleared.
+	// Nothing changed, but the server has a secret set outside Terraform.
 	if plan.ValueString() == "" && plan.Equal(state) && server == maskedSecret {
 		return server
 	}
@@ -129,32 +246,102 @@ func secretToSDK(server string, plan, state types.String) string {
 	return plan.ValueString()
 }
 
-// itemsByKey holds the entries of a nested list that the server has, by their
-// natural key. Updates build the planned entries on top of them, because
-// Casdoor replaces the list and would reset the fields without an attribute.
-type itemsByKey[T any] map[string][]*T
+// listItems helps to update a nested list. Casdoor replaces the whole list, so
+// the planned entries are built on top of those the server has, which keeps the
+// fields without an attribute.
+type listItems[T any] struct {
+	// current holds the server's entries and planned counts the planned ones,
+	// both by their natural key.
+	current map[string][]*T
+	planned map[string]int
+	// shared says that the fields without an attribute belong to the key rather
+	// than to the entry, so a second entry with the key gets them as well.
+	shared bool
+}
 
-func newItemsByKey[T any](items []*T, key func(*T) string) itemsByKey[T] {
-	m := make(itemsByKey[T], len(items))
-	for _, item := range items {
+func newListItems[T any](current []*T, key func(*T) string, planned []string, shared bool) listItems[T] {
+	l := listItems[T]{current: make(map[string][]*T), planned: make(map[string]int), shared: shared}
+	for _, item := range current {
 		if item != nil {
-			m[key(item)] = append(m[key(item)], item)
+			l.current[key(item)] = append(l.current[key(item)], item)
+		}
+	}
+	for _, key := range planned {
+		l.planned[key]++
+	}
+
+	return l
+}
+
+// build returns the entry with the key after set assigned the planned fields.
+// Several entries with one key cannot be told apart, so they keep only what all
+// of the server's entries with the key agree on.
+func (l listItems[T]) build(key string, set func(*T)) *T {
+	item := new(T)
+	set(item)
+
+	current := l.current[key]
+	if len(current) == 0 || l.planned[key] > len(current) && !l.shared {
+		return item
+	}
+	var result T
+	for i, c := range current {
+		candidate := *c
+		set(&candidate)
+		if i > 0 && !reflect.DeepEqual(candidate, result) {
+			return item
+		}
+		result = candidate
+	}
+
+	return &result
+}
+
+// warnDuplicateNames warns that an update may reset fields of entries with the
+// same name, see listItems. The fields are those without an attribute that the
+// entries of the list have.
+func warnDuplicateNames(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse, list, fields string) {
+	if req.State.Raw.IsNull() || req.Plan.Raw.IsNull() || req.Plan.Raw.Equal(req.State.Raw) {
+		return
+	}
+
+	duplicates := make(map[string]bool)
+	for _, get := range []func(context.Context, path.Path, any) diag.Diagnostics{req.State.GetAttribute, req.Plan.GetAttribute} {
+		var items types.List
+		resp.Diagnostics.Append(get(ctx, path.Root(list), &items)...)
+		seen := make(map[string]bool)
+		for _, item := range items.Elements() {
+			object, ok := item.(types.Object)
+			if !ok {
+				continue
+			}
+			name, ok := object.Attributes()["name"].(types.String)
+			if !ok || !isConfigured(name) {
+				continue
+			}
+			if seen[name.ValueString()] {
+				duplicates[name.ValueString()] = true
+			}
+			seen[name.ValueString()] = true
 		}
 	}
 
-	return m
+	if len(duplicates) > 0 {
+		resp.Diagnostics.AddAttributeWarning(path.Root(list), "Duplicate Names",
+			fmt.Sprintf("Entries with the same name cannot be told apart: %s. If their %s differ in Casdoor, this update resets them. "+
+				"Check these settings in the Casdoor console afterwards.", strings.Join(slices.Sorted(maps.Keys(duplicates)), ", "), fields))
+	}
 }
 
-// take returns a copy of the server's entry with the key, or an empty entry if
-// it has none. Entries with the same key are handed out in their order.
-func (m itemsByKey[T]) take(key string) *T {
-	item := new(T)
-	if items := m[key]; len(items) > 0 {
-		*item = *items[0]
-		m[key] = items[1:]
+// keepEmptyList returns the server's list, or the configured empty one if the
+// server has none: a list converted from the SDK is null then, while Terraform
+// expects the state to have what was planned.
+func keepEmptyList(prior, server types.List) types.List {
+	if server.IsNull() && !prior.IsNull() && !prior.IsUnknown() && len(prior.Elements()) == 0 {
+		return prior
 	}
 
-	return item
+	return server
 }
 
 // resolveStringList returns a planned optional list as it must be stored after
@@ -199,4 +386,12 @@ func stringListFromSDK(ctx context.Context, slice []string) (types.List, diag.Di
 	}
 
 	return types.ListValueFrom(ctx, types.StringType, slice)
+}
+
+// stringListState is stringListFromSDK for an attribute with the given plan or
+// prior state, see keepEmptyList.
+func stringListState(ctx context.Context, prior types.List, server []string) (types.List, diag.Diagnostics) {
+	list, diags := stringListFromSDK(ctx, server)
+
+	return keepEmptyList(prior, list), diags
 }

@@ -9,6 +9,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/casdoor/casdoor-go-sdk/casdoorsdk"
@@ -131,7 +132,7 @@ func mergeObjects(current, update []byte) ([]byte, error) {
 		if json.Unmarshal(merged[list], &currentItems) != nil || json.Unmarshal(fields[list], &items) != nil {
 			continue
 		}
-		data, err := json.Marshal(mergeItems(currentItems, items, keys))
+		data, err := json.Marshal(mergeItems(currentItems, items, keys, list == "providers"))
 		if err != nil {
 			return nil, err
 		}
@@ -143,8 +144,9 @@ func mergeObjects(current, update []byte) ([]byte, error) {
 }
 
 // mergeItems returns the entries of an updated list, each with the fields that
-// only the current entry with the same key has.
-func mergeItems(current, update []map[string]json.RawMessage, keys []string) []map[string]json.RawMessage {
+// only the current entry with the same key has. Several entries with one key
+// keep only what they agree on, as in listItems.
+func mergeItems(current, update []map[string]json.RawMessage, keys []string, shared bool) []map[string]json.RawMessage {
 	itemKey := func(item map[string]json.RawMessage) string {
 		var key strings.Builder
 		for _, field := range keys {
@@ -158,18 +160,25 @@ func mergeItems(current, update []map[string]json.RawMessage, keys []string) []m
 	for _, item := range current {
 		byKey[itemKey(item)] = append(byKey[itemKey(item)], item)
 	}
+	planned := make(map[string]int, len(update))
+	for _, item := range update {
+		planned[itemKey(item)]++
+	}
 
 	for _, item := range update {
-		key := itemKey(item)
-		if item == nil || len(byKey[key]) == 0 {
+		same := byKey[itemKey(item)]
+		if item == nil || len(same) == 0 || planned[itemKey(item)] > len(same) && !shared {
 			continue
 		}
-		for field, value := range byKey[key][0] {
-			if _, ok := item[field]; !ok {
+		for field, value := range same[0] {
+			_, known := item[field]
+			differs := slices.ContainsFunc(same, func(other map[string]json.RawMessage) bool {
+				return !bytes.Equal(other[field], value)
+			})
+			if !known && !differs {
 				item[field] = value
 			}
 		}
-		byKey[key] = byKey[key][1:]
 	}
 
 	return update

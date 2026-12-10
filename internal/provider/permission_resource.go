@@ -293,17 +293,17 @@ func (r *PermissionResource) Create(ctx context.Context, req resource.CreateRequ
 	}
 
 	// Set list values to null if empty.
-	plan.Users, diags = stringListFromSDK(ctx, permission.Users)
+	plan.Users, diags = stringListState(ctx, plan.Users, permission.Users)
 	resp.Diagnostics.Append(diags...)
-	plan.Groups, diags = stringListFromSDK(ctx, permission.Groups)
+	plan.Groups, diags = stringListState(ctx, plan.Groups, permission.Groups)
 	resp.Diagnostics.Append(diags...)
-	plan.Roles, diags = stringListFromSDK(ctx, permission.Roles)
+	plan.Roles, diags = stringListState(ctx, plan.Roles, permission.Roles)
 	resp.Diagnostics.Append(diags...)
-	plan.Domains, diags = stringListFromSDK(ctx, permission.Domains)
+	plan.Domains, diags = stringListState(ctx, plan.Domains, permission.Domains)
 	resp.Diagnostics.Append(diags...)
-	plan.Resources, diags = stringListFromSDK(ctx, permission.Resources)
+	plan.Resources, diags = stringListState(ctx, plan.Resources, permission.Resources)
 	resp.Diagnostics.Append(diags...)
-	plan.Actions, diags = stringListFromSDK(ctx, permission.Actions)
+	plan.Actions, diags = stringListState(ctx, plan.Actions, permission.Actions)
 	resp.Diagnostics.Append(diags...)
 
 	plan.ID = types.StringValue(plan.Owner.ValueString() + "/" + plan.Name.ValueString())
@@ -350,17 +350,17 @@ func (r *PermissionResource) Read(ctx context.Context, req resource.ReadRequest,
 
 	var diags diag.Diagnostics
 
-	state.Users, diags = stringListFromSDK(ctx, permission.Users)
+	state.Users, diags = stringListState(ctx, state.Users, permission.Users)
 	resp.Diagnostics.Append(diags...)
-	state.Groups, diags = stringListFromSDK(ctx, permission.Groups)
+	state.Groups, diags = stringListState(ctx, state.Groups, permission.Groups)
 	resp.Diagnostics.Append(diags...)
-	state.Roles, diags = stringListFromSDK(ctx, permission.Roles)
+	state.Roles, diags = stringListState(ctx, state.Roles, permission.Roles)
 	resp.Diagnostics.Append(diags...)
-	state.Domains, diags = stringListFromSDK(ctx, permission.Domains)
+	state.Domains, diags = stringListState(ctx, state.Domains, permission.Domains)
 	resp.Diagnostics.Append(diags...)
-	state.Resources, diags = stringListFromSDK(ctx, permission.Resources)
+	state.Resources, diags = stringListState(ctx, state.Resources, permission.Resources)
 	resp.Diagnostics.Append(diags...)
-	state.Actions, diags = stringListFromSDK(ctx, permission.Actions)
+	state.Actions, diags = stringListState(ctx, state.Actions, permission.Actions)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -406,17 +406,17 @@ func (r *PermissionResource) Update(ctx context.Context, req resource.UpdateRequ
 	}
 
 	// Set list values to null if empty.
-	plan.Users, diags = stringListFromSDK(ctx, permission.Users)
+	plan.Users, diags = stringListState(ctx, plan.Users, permission.Users)
 	resp.Diagnostics.Append(diags...)
-	plan.Groups, diags = stringListFromSDK(ctx, permission.Groups)
+	plan.Groups, diags = stringListState(ctx, plan.Groups, permission.Groups)
 	resp.Diagnostics.Append(diags...)
-	plan.Roles, diags = stringListFromSDK(ctx, permission.Roles)
+	plan.Roles, diags = stringListState(ctx, plan.Roles, permission.Roles)
 	resp.Diagnostics.Append(diags...)
-	plan.Domains, diags = stringListFromSDK(ctx, permission.Domains)
+	plan.Domains, diags = stringListState(ctx, plan.Domains, permission.Domains)
 	resp.Diagnostics.Append(diags...)
-	plan.Resources, diags = stringListFromSDK(ctx, permission.Resources)
+	plan.Resources, diags = stringListState(ctx, plan.Resources, permission.Resources)
 	resp.Diagnostics.Append(diags...)
-	plan.Actions, diags = stringListFromSDK(ctx, permission.Actions)
+	plan.Actions, diags = stringListState(ctx, plan.Actions, permission.Actions)
 	resp.Diagnostics.Append(diags...)
 
 	plan.ID = types.StringValue(plan.Owner.ValueString() + "/" + plan.Name.ValueString())
