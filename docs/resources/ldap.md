@@ -88,7 +88,7 @@ resource "casdoor_ldap" "full" {
 - `enable_ssl` (Boolean) Whether to use SSL/TLS for the LDAP connection.
 - `filter` (String) The LDAP filter for searching users (e.g., '(objectClass=posixAccount)').
 - `filter_fields` (List of String) List of LDAP attributes to use as filter fields.
-- `password` (String, Sensitive) The password for the bind DN.
+- `password` (String, Sensitive) The password for the bind DN. Casdoor does not return it, so a change made outside Terraform does not show in the plan. Omit it on an imported server to keep the password; Casdoor does not accept an empty one.
 - `password_type` (String) The password hashing algorithm used by LDAP (e.g., 'plain', 'md5', 'sha256').
 
 ### Read-Only

@@ -355,25 +355,34 @@ func (r *OrganizationResource) Schema(_ context.Context, _ resource.SchemaReques
 				},
 			},
 			"master_password": schema.StringAttribute{
-				Description: "The master password for the organization.",
-				Optional:    true,
-				Computed:    true,
-				Sensitive:   true,
-				Default:     stringdefault.StaticString(""),
+				Description: "The master password for the organization. " +
+					secretDescription,
+				Optional:  true,
+				Computed:  true,
+				Sensitive: true,
+				PlanModifiers: []planmodifier.String{
+					secretDefault{},
+				},
 			},
 			"default_password": schema.StringAttribute{
-				Description: "The default password for new users.",
-				Optional:    true,
-				Computed:    true,
-				Sensitive:   true,
-				Default:     stringdefault.StaticString(""),
+				Description: "The default password for new users. " +
+					secretDescription,
+				Optional:  true,
+				Computed:  true,
+				Sensitive: true,
+				PlanModifiers: []planmodifier.String{
+					secretDefault{},
+				},
 			},
 			"master_verification_code": schema.StringAttribute{
-				Description: "The master verification code.",
-				Optional:    true,
-				Computed:    true,
-				Sensitive:   true,
-				Default:     stringdefault.StaticString(""),
+				Description: "The master verification code. " +
+					secretDescription,
+				Optional:  true,
+				Computed:  true,
+				Sensitive: true,
+				PlanModifiers: []planmodifier.String{
+					secretDefault{},
+				},
 			},
 			"ip_whitelist": schema.StringAttribute{
 				Description: "IP whitelist for the organization.",
@@ -594,8 +603,9 @@ func (r *OrganizationResource) Configure(_ context.Context, req resource.Configu
 
 // organizationPlanToSDK applies an OrganizationResourceModel onto org, leaving
 // fields the provider does not manage untouched. Update passes the organization
-// fetched from the server, because Casdoor overwrites every column on update.
-func organizationPlanToSDK(ctx context.Context, org *casdoorsdk.Organization, plan OrganizationResourceModel, createdTime string) diag.Diagnostics {
+// fetched from the server, because Casdoor overwrites every column on update,
+// and the prior state.
+func organizationPlanToSDK(ctx context.Context, org *casdoorsdk.Organization, plan, prior OrganizationResourceModel, createdTime string) diag.Diagnostics {
 	var diags diag.Diagnostics
 
 	passwordOptions, d := stringListToSDK(ctx, plan.PasswordOptions)
@@ -659,14 +669,15 @@ func organizationPlanToSDK(ctx context.Context, org *casdoorsdk.Organization, pl
 		if diags.HasError() {
 			return diags
 		}
+		current := newItemsByKey(org.AccountItems, func(i *casdoorsdk.AccountItem) string { return i.Name })
 		for _, a := range accountModels {
-			accountItems = append(accountItems, &casdoorsdk.AccountItem{
-				Name:       a.Name.ValueString(),
-				Visible:    a.Visible.ValueBool(),
-				ViewRule:   a.ViewRule.ValueString(),
-				ModifyRule: a.ModifyRule.ValueString(),
-				Regex:      a.Regex.ValueString(),
-			})
+			item := current.take(a.Name.ValueString())
+			item.Name = a.Name.ValueString()
+			item.Visible = a.Visible.ValueBool()
+			item.ViewRule = a.ViewRule.ValueString()
+			item.ModifyRule = a.ModifyRule.ValueString()
+			item.Regex = a.Regex.ValueString()
+			accountItems = append(accountItems, item)
 		}
 	}
 
@@ -692,9 +703,9 @@ func organizationPlanToSDK(ctx context.Context, org *casdoorsdk.Organization, pl
 	org.Tags = tags
 	org.Languages = languages
 	org.ThemeData = themeData
-	org.MasterPassword = plan.MasterPassword.ValueString()
-	org.DefaultPassword = plan.DefaultPassword.ValueString()
-	org.MasterVerificationCode = plan.MasterVerificationCode.ValueString()
+	org.MasterPassword = secretToSDK(org.MasterPassword, plan.MasterPassword, prior.MasterPassword)
+	org.DefaultPassword = secretToSDK(org.DefaultPassword, plan.DefaultPassword, prior.DefaultPassword)
+	org.MasterVerificationCode = secretToSDK(org.MasterVerificationCode, plan.MasterVerificationCode, prior.MasterVerificationCode)
 	org.IpWhitelist = plan.IPWhitelist.ValueString()
 	org.InitScore = int(plan.InitScore.ValueInt64())
 	org.EnableSoftDeletion = plan.EnableSoftDeletion.ValueBool()
@@ -770,7 +781,7 @@ func (r *OrganizationResource) Create(ctx context.Context, req resource.CreateRe
 	}
 
 	org := &casdoorsdk.Organization{}
-	diags := organizationPlanToSDK(ctx, org, plan, createdTime)
+	diags := organizationPlanToSDK(ctx, org, plan, OrganizationResourceModel{}, createdTime)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -866,30 +877,9 @@ func (r *OrganizationResource) Read(ctx context.Context, req resource.ReadReques
 	state.PasswordExpireDays = types.Int64Value(int64(org.PasswordExpireDays))
 	state.DefaultAvatar = types.StringValue(org.DefaultAvatar)
 	state.DefaultApplication = types.StringValue(org.DefaultApplication)
-	// MasterPassword, DefaultPassword, MasterVerificationCode are always masked
-	// by Casdoor API ("***"). Preserve real values from state; on import (when
-	// state is null) fall back to empty string.
-	if org.MasterPassword == "***" {
-		if state.MasterPassword.IsNull() {
-			state.MasterPassword = types.StringValue("")
-		}
-	} else {
-		state.MasterPassword = types.StringValue(org.MasterPassword)
-	}
-	if org.DefaultPassword == "***" {
-		if state.DefaultPassword.IsNull() {
-			state.DefaultPassword = types.StringValue("")
-		}
-	} else {
-		state.DefaultPassword = types.StringValue(org.DefaultPassword)
-	}
-	if org.MasterVerificationCode == "***" {
-		if state.MasterVerificationCode.IsNull() {
-			state.MasterVerificationCode = types.StringValue("")
-		}
-	} else {
-		state.MasterVerificationCode = types.StringValue(org.MasterVerificationCode)
-	}
+	state.MasterPassword = readSecret(state.MasterPassword, org.MasterPassword)
+	state.DefaultPassword = readSecret(state.DefaultPassword, org.DefaultPassword)
+	state.MasterVerificationCode = readSecret(state.MasterVerificationCode, org.MasterVerificationCode)
 
 	state.IPWhitelist = types.StringValue(org.IpWhitelist)
 	state.InitScore = types.Int64Value(int64(org.InitScore))
@@ -978,9 +968,10 @@ func (r *OrganizationResource) Read(ctx context.Context, req resource.ReadReques
 }
 
 func (r *OrganizationResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
-	var plan OrganizationResourceModel
+	var plan, state OrganizationResourceModel
 
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -1002,7 +993,7 @@ func (r *OrganizationResource) Update(ctx context.Context, req resource.UpdateRe
 		return
 	}
 
-	diags := organizationPlanToSDK(ctx, org, plan, plan.CreatedTime.ValueString())
+	diags := organizationPlanToSDK(ctx, org, plan, state, plan.CreatedTime.ValueString())
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return

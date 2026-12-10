@@ -155,11 +155,14 @@ func (r *IdpResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *
 				Default:     stringdefault.StaticString(""),
 			},
 			"client_secret": schema.StringAttribute{
-				Description: "The OAuth client secret.",
-				Optional:    true,
-				Computed:    true,
-				Sensitive:   true,
-				Default:     stringdefault.StaticString(""),
+				Description: "The OAuth client secret. " +
+					secretDescription,
+				Optional:  true,
+				Computed:  true,
+				Sensitive: true,
+				PlanModifiers: []planmodifier.String{
+					secretDefault{},
+				},
 			},
 			"client_id_2": schema.StringAttribute{
 				Description: "Secondary client ID (for some providers).",
@@ -168,11 +171,14 @@ func (r *IdpResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *
 				Default:     stringdefault.StaticString(""),
 			},
 			"client_secret_2": schema.StringAttribute{
-				Description: "Secondary client secret (for some providers).",
-				Optional:    true,
-				Computed:    true,
-				Sensitive:   true,
-				Default:     stringdefault.StaticString(""),
+				Description: "Secondary client secret (for some providers). " +
+					secretDescription,
+				Optional:  true,
+				Computed:  true,
+				Sensitive: true,
+				PlanModifiers: []planmodifier.String{
+					secretDefault{},
+				},
 			},
 			"cert": schema.StringAttribute{
 				Description: "The certificate name for this provider.",
@@ -245,7 +251,9 @@ func (r *IdpResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *
 				Description: "Content for email/SMS templates.",
 				Optional:    true,
 				Computed:    true,
-				Default:     stringdefault.StaticString(""),
+				PlanModifiers: []planmodifier.String{
+					secretDefault{},
+				},
 			},
 			"receiver": schema.StringAttribute{
 				Description: "Receiver for notifications.",
@@ -311,7 +319,9 @@ func (r *IdpResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *
 				Description: "Provider metadata (e.g., SAML metadata XML).",
 				Optional:    true,
 				Computed:    true,
-				Default:     stringdefault.StaticString(""),
+				PlanModifiers: []planmodifier.String{
+					secretDefault{},
+				},
 			},
 			"idp": schema.StringAttribute{
 				Description: "Identity provider identifier.",
@@ -338,7 +348,8 @@ func (r *IdpResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *
 				Default:     stringdefault.StaticString(""),
 			},
 			"http_headers": schema.MapAttribute{
-				Description: "HTTP headers to include in requests to the provider.",
+				Description: "HTTP headers to include in requests to the provider. Casdoor 4.x does not return the values, " +
+					"so a value changed outside Terraform does not show in the plan.",
 				Optional:    true,
 				Computed:    true,
 				ElementType: types.StringType,
@@ -399,8 +410,9 @@ func (r *IdpResource) Configure(_ context.Context, req resource.ConfigureRequest
 
 // idpPlanToSDK applies an IdpResourceModel onto provider, leaving fields the
 // provider does not manage untouched. Update passes the provider fetched from
-// the server, because Casdoor overwrites every column on update.
-func idpPlanToSDK(ctx context.Context, provider *casdoorsdk.Provider, plan IdpResourceModel, createdTime string) diag.Diagnostics {
+// the server, because Casdoor overwrites every column on update, and the prior
+// state.
+func idpPlanToSDK(ctx context.Context, provider *casdoorsdk.Provider, plan, prior IdpResourceModel, createdTime string) diag.Diagnostics {
 	var diags diag.Diagnostics
 
 	var userMapping map[string]string
@@ -430,9 +442,9 @@ func idpPlanToSDK(ctx context.Context, provider *casdoorsdk.Provider, plan IdpRe
 	provider.SubType = plan.SubType.ValueString()
 	provider.Method = plan.Method.ValueString()
 	provider.ClientId = plan.ClientID.ValueString()
-	provider.ClientSecret = plan.ClientSecret.ValueString()
+	provider.ClientSecret = secretToSDK(provider.ClientSecret, plan.ClientSecret, prior.ClientSecret)
 	provider.ClientId2 = plan.ClientID2.ValueString()
-	provider.ClientSecret2 = plan.ClientSecret2.ValueString()
+	provider.ClientSecret2 = secretToSDK(provider.ClientSecret2, plan.ClientSecret2, prior.ClientSecret2)
 	provider.Cert = plan.Cert.ValueString()
 	provider.CustomAuthUrl = plan.CustomAuthURL.ValueString()
 	provider.CustomTokenUrl = plan.CustomTokenURL.ValueString()
@@ -444,7 +456,7 @@ func idpPlanToSDK(ctx context.Context, provider *casdoorsdk.Provider, plan IdpRe
 	provider.Port = int(plan.Port.ValueInt64())
 	provider.DisableSsl = plan.DisableSSL.ValueBool()
 	provider.Title = plan.Title.ValueString()
-	provider.Content = plan.Content.ValueString()
+	provider.Content = secretToSDK(provider.Content, plan.Content, prior.Content)
 	provider.Receiver = plan.Receiver.ValueString()
 	provider.RegionId = plan.RegionID.ValueString()
 	provider.SignName = plan.SignName.ValueString()
@@ -455,7 +467,7 @@ func idpPlanToSDK(ctx context.Context, provider *casdoorsdk.Provider, plan IdpRe
 	provider.Domain = plan.Domain.ValueString()
 	provider.Bucket = plan.Bucket.ValueString()
 	provider.PathPrefix = plan.PathPrefix.ValueString()
-	provider.Metadata = plan.Metadata.ValueString()
+	provider.Metadata = secretToSDK(provider.Metadata, plan.Metadata, prior.Metadata)
 	provider.IdP = plan.IdP.ValueString()
 	provider.IssuerUrl = plan.IssuerURL.ValueString()
 	provider.EnableSignAuthnRequest = plan.EnableSignAuthnRequest.ValueBool()
@@ -486,7 +498,7 @@ func (r *IdpResource) Create(ctx context.Context, req resource.CreateRequest, re
 	}
 
 	provider := &casdoorsdk.Provider{}
-	diags := idpPlanToSDK(ctx, provider, plan, createdTime)
+	diags := idpPlanToSDK(ctx, provider, plan, IdpResourceModel{}, createdTime)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -551,15 +563,9 @@ func (r *IdpResource) Read(ctx context.Context, req resource.ReadRequest, resp *
 	state.SubType = types.StringValue(provider.SubType)
 	state.Method = types.StringValue(provider.Method)
 	state.ClientID = types.StringValue(provider.ClientId)
-	// ClientSecret is masked by Casdoor API, preserve from state.
-	if provider.ClientSecret != "***" {
-		state.ClientSecret = types.StringValue(provider.ClientSecret)
-	}
+	state.ClientSecret = readSecret(state.ClientSecret, provider.ClientSecret)
 	state.ClientID2 = types.StringValue(provider.ClientId2)
-	// ClientSecret2 is masked by Casdoor API, preserve from state.
-	if provider.ClientSecret2 != "***" {
-		state.ClientSecret2 = types.StringValue(provider.ClientSecret2)
-	}
+	state.ClientSecret2 = readSecret(state.ClientSecret2, provider.ClientSecret2)
 	state.Cert = types.StringValue(provider.Cert)
 	state.CustomAuthURL = types.StringValue(provider.CustomAuthUrl)
 	state.CustomTokenURL = types.StringValue(provider.CustomTokenUrl)
@@ -570,7 +576,9 @@ func (r *IdpResource) Read(ctx context.Context, req resource.ReadRequest, resp *
 	state.Port = types.Int64Value(int64(provider.Port))
 	state.DisableSSL = types.BoolValue(provider.DisableSsl)
 	state.Title = types.StringValue(provider.Title)
-	state.Content = types.StringValue(provider.Content)
+	// Casdoor 4.x masks the content of WeChat and the metadata of Google Chat
+	// providers.
+	state.Content = readSecret(state.Content, provider.Content)
 	state.Receiver = types.StringValue(provider.Receiver)
 	state.RegionID = types.StringValue(provider.RegionId)
 	state.SignName = types.StringValue(provider.SignName)
@@ -581,7 +589,7 @@ func (r *IdpResource) Read(ctx context.Context, req resource.ReadRequest, resp *
 	state.Domain = types.StringValue(provider.Domain)
 	state.Bucket = types.StringValue(provider.Bucket)
 	state.PathPrefix = types.StringValue(provider.PathPrefix)
-	state.Metadata = types.StringValue(provider.Metadata)
+	state.Metadata = readSecret(state.Metadata, provider.Metadata)
 	state.IdP = types.StringValue(provider.IdP)
 	state.IssuerURL = types.StringValue(provider.IssuerUrl)
 	state.EnableSignAuthnRequest = types.BoolValue(provider.EnableSignAuthnRequest)
@@ -593,6 +601,14 @@ func (r *IdpResource) Read(ctx context.Context, req resource.ReadRequest, resp *
 	state.RequireMessageAuthenticator = types.BoolValue(provider.RequireMessageAuthenticator)
 
 	if len(provider.HttpHeaders) > 0 {
+		// Casdoor 4.x masks the values. One the state does not know stays
+		// masked, so that the plan shows it being removed.
+		known := state.HttpHeaders.Elements()
+		for name, value := range provider.HttpHeaders {
+			if prior, ok := known[name].(types.String); ok && value == maskedSecret && prior.ValueString() != "" {
+				provider.HttpHeaders[name] = prior.ValueString()
+			}
+		}
 		httpHeaders, diags := types.MapValueFrom(ctx, types.StringType, provider.HttpHeaders)
 		resp.Diagnostics.Append(diags...)
 		state.HttpHeaders = httpHeaders
@@ -616,9 +632,10 @@ func (r *IdpResource) Read(ctx context.Context, req resource.ReadRequest, resp *
 }
 
 func (r *IdpResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
-	var plan IdpResourceModel
+	var plan, state IdpResourceModel
 
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -640,7 +657,7 @@ func (r *IdpResource) Update(ctx context.Context, req resource.UpdateRequest, re
 		return
 	}
 
-	resp.Diagnostics.Append(idpPlanToSDK(ctx, provider, plan, plan.CreatedTime.ValueString())...)
+	resp.Diagnostics.Append(idpPlanToSDK(ctx, provider, plan, state, plan.CreatedTime.ValueString())...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
