@@ -193,7 +193,7 @@ func TestAccUserResource_passwordLockout(t *testing.T) {
 }
 
 // TestAccUserResource_managedAccounts checks that the passwords of managed
-// accounts, which Casdoor 4.29 masks, do not show as changed on every plan and
+// accounts, which Casdoor 4.27 masks, do not show as changed on every plan and
 // survive an update that does not know them.
 func TestAccUserResource_managedAccounts(t *testing.T) {
 	config := setupTestConfig(t)

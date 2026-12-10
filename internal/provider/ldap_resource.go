@@ -134,7 +134,7 @@ func (r *LdapResource) Schema(_ context.Context, _ resource.SchemaRequest, resp 
 				Computed:  true,
 				Sensitive: true,
 				PlanModifiers: []planmodifier.String{
-					secretDefault{},
+					secretDefault{required: true},
 				},
 			},
 			"base_dn": schema.StringAttribute{

@@ -5,9 +5,15 @@ package provider
 import (
 	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-framework/path"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
 )
 
 func TestMergeObjects_nestedLists(t *testing.T) {
@@ -95,6 +101,61 @@ func TestSecretToSDK(t *testing.T) {
 
 			if got := secretToSDK(test.server, test.plan, test.state); got != test.want {
 				t.Errorf("got %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
+func TestSecretDefault(t *testing.T) {
+	t.Parallel()
+
+	null, empty, value := types.StringNull(), types.StringValue(""), types.StringValue("x")
+	object := schema.Schema{Attributes: map[string]schema.Attribute{"id": schema.StringAttribute{Computed: true}}}
+	raw := tftypes.NewValue(tftypes.Object{AttributeTypes: map[string]tftypes.Type{"id": tftypes.String}},
+		map[string]tftypes.Value{"id": tftypes.NewValue(tftypes.String, "admin/acme")})
+	tests := map[string]struct {
+		config, state types.String
+		creates       bool
+		plan          types.String
+		// warning is part of the only warning, if any.
+		warning string
+	}{
+		"created empty":               {config: empty, state: null, creates: true, plan: empty},
+		"created without":             {config: null, state: null, creates: true, plan: empty},
+		"empty for an unknown secret": {config: empty, state: null, plan: empty, warning: `clears it. To keep the secret, leave client_secret out`},
+		"omitted for an unknown one":  {config: null, state: null, plan: null},
+		"set for an unknown one":      {config: value, state: null, plan: value},
+		"server has none":             {config: empty, state: empty, plan: empty},
+		"changed to empty":            {config: empty, state: value, plan: empty},
+		"removed":                     {config: null, state: value, plan: empty},
+	}
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			req := planmodifier.StringRequest{
+				Path: path.Root("client_secret"), ConfigValue: test.config, PlanValue: test.config, StateValue: test.state,
+				State: tfsdk.State{Schema: object, Raw: raw},
+			}
+			if test.creates {
+				req.State.Raw = tftypes.NewValue(raw.Type(), nil)
+			}
+			resp := planmodifier.StringResponse{PlanValue: req.PlanValue}
+			secretDefault{}.PlanModifyString(t.Context(), req, &resp)
+
+			if !resp.PlanValue.Equal(test.plan) {
+				t.Errorf("planned %s, want %s", resp.PlanValue, test.plan)
+			}
+			if resp.Diagnostics.HasError() || len(resp.Diagnostics) > 1 || (len(resp.Diagnostics) == 1) != (test.warning != "") {
+				t.Fatalf("unexpected diagnostics: %v", resp.Diagnostics)
+			}
+			if test.warning == "" {
+				return
+			}
+			warning := resp.Diagnostics[0]
+			if !strings.Contains(warning.Detail(), test.warning) || !strings.Contains(warning.Summary(), `client_secret`) ||
+				!strings.Contains(warning.Summary(), `admin/acme`) {
+				t.Errorf("unexpected warning: %s: %s", warning.Summary(), warning.Detail())
 			}
 		})
 	}

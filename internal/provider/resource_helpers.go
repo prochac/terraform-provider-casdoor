@@ -128,7 +128,10 @@ func setPrivate(ctx context.Context, private privateState, key string, value any
 // such as one set in the Casdoor console or on an imported object. It stays
 // null, which makes the update keep the secret. Anything else is planned empty,
 // so removing a secret from the configuration clears it.
-type secretDefault struct{}
+type secretDefault struct {
+	// required is set if Casdoor does not accept an empty secret.
+	required bool
+}
 
 func (secretDefault) Description(context.Context) string {
 	return "keeps a secret set outside Terraform"
@@ -138,9 +141,22 @@ func (m secretDefault) MarkdownDescription(ctx context.Context) string {
 	return m.Description(ctx)
 }
 
-func (secretDefault) PlanModifyString(ctx context.Context, req planmodifier.StringRequest, resp *planmodifier.StringResponse) {
+func (m secretDefault) PlanModifyString(ctx context.Context, req planmodifier.StringRequest, resp *planmodifier.StringResponse) {
 	if !req.ConfigValue.IsNull() {
-		if req.ConfigValue.IsUnknown() || req.ConfigValue.ValueString() != "" || req.StateValue.IsNull() || req.StateValue.ValueString() != "" {
+		if req.State.Raw.IsNull() || req.ConfigValue.IsUnknown() || req.ConfigValue.ValueString() != "" {
+			return
+		}
+		// Null means that the server has a secret, see secretReader. Terraform
+		// hides the change from null to "", so the plan would not say what it
+		// clears.
+		if req.StateValue.IsNull() {
+			var id types.String
+			resp.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root("id"), &id)...)
+			resp.Diagnostics.Append(clearedSecret(req.Path, req.Path.String(), id.ValueString(), m.required))
+
+			return
+		}
+		if req.StateValue.ValueString() != "" {
 			return
 		}
 
@@ -159,6 +175,20 @@ func (secretDefault) PlanModifyString(ctx context.Context, req planmodifier.Stri
 	} else {
 		resp.PlanValue = types.StringValue("")
 	}
+}
+
+// clearedSecret warns that applying an empty secret clears the one Casdoor has.
+// The summary names the secret, because Terraform shows only the first of
+// several warnings with the same summary.
+func clearedSecret(p path.Path, attribute, id string, required bool) diag.Diagnostic {
+	effect := "Applying this plan clears it."
+	if required {
+		effect = "Casdoor does not accept an empty one, so applying this plan fails."
+	}
+
+	return diag.NewAttributeWarningDiagnostic(p, fmt.Sprintf("Empty %s Replaces the Secret of %q", attribute, id),
+		fmt.Sprintf("Casdoor has a value for %s of %q that Terraform does not know, while it is empty in the configuration. %s "+
+			"To keep the secret, leave %s out of the configuration.", attribute, id, effect, p))
 }
 
 // unmanagedSecret warns about a secret that is configured as "", while the
