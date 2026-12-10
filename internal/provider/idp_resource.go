@@ -13,6 +13,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64default"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/mapdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
@@ -371,7 +372,9 @@ func (r *IdpResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *
 				Description: "Whether to verify the Message-Authenticator attribute of RADIUS responses, for RADIUS MFA providers (Casdoor 4.x).",
 				Optional:    true,
 				Computed:    true,
-				Default:     booldefault.StaticBool(false),
+				PlanModifiers: []planmodifier.Bool{
+					boolplanmodifier.UseStateForUnknown(),
+				},
 			},
 		},
 	}
@@ -462,7 +465,9 @@ func idpPlanToSDK(ctx context.Context, provider *casdoorsdk.Provider, plan IdpRe
 	provider.EnableProxy = plan.EnableProxy.ValueBool()
 	provider.EnablePkce = plan.EnablePkce.ValueBool()
 	provider.SslMode = plan.SslMode.ValueString()
-	provider.RequireMessageAuthenticator = plan.RequireMessageAuthenticator.ValueBool()
+	if isConfigured(plan.RequireMessageAuthenticator) {
+		provider.RequireMessageAuthenticator = plan.RequireMessageAuthenticator.ValueBool()
+	}
 
 	return diags
 }
@@ -504,6 +509,10 @@ func (r *IdpResource) Create(ctx context.Context, req resource.CreateRequest, re
 
 	if createdProvider != nil {
 		plan.CreatedTime = types.StringValue(createdProvider.CreatedTime)
+	}
+
+	if plan.RequireMessageAuthenticator.IsUnknown() {
+		plan.RequireMessageAuthenticator = types.BoolValue(provider.RequireMessageAuthenticator)
 	}
 
 	plan.ID = types.StringValue(plan.Owner.ValueString() + "/" + plan.Name.ValueString())
@@ -639,6 +648,10 @@ func (r *IdpResource) Update(ctx context.Context, req resource.UpdateRequest, re
 	ok, err := r.client.UpdateProvider(provider)
 	if sdkError(&resp.Diagnostics, ok, err, fmt.Sprintf("updating provider %q", plan.Name.ValueString())) {
 		return
+	}
+
+	if plan.RequireMessageAuthenticator.IsUnknown() {
+		plan.RequireMessageAuthenticator = types.BoolValue(provider.RequireMessageAuthenticator)
 	}
 
 	plan.ID = types.StringValue(plan.Owner.ValueString() + "/" + plan.Name.ValueString())

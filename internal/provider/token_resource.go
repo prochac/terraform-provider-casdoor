@@ -147,7 +147,9 @@ func (r *TokenResource) Schema(_ context.Context, _ resource.SchemaRequest, resp
 				Optional:    true,
 				Computed:    true,
 				Sensitive:   true,
-				Default:     stringdefault.StaticString(""),
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.UseStateForUnknown(),
+				},
 			},
 			"id_token_hash": schema.StringAttribute{
 				Description: "The hash of the ID token (Casdoor 4.x).",
@@ -160,7 +162,9 @@ func (r *TokenResource) Schema(_ context.Context, _ resource.SchemaRequest, resp
 				Description: "The ID of the Casdoor login session that issued the token (Casdoor 4.x).",
 				Optional:    true,
 				Computed:    true,
-				Default:     stringdefault.StaticString(""),
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.UseStateForUnknown(),
+				},
 			},
 			"expires_in": schema.Int64Attribute{
 				Description: "Token expiration time in seconds.",
@@ -238,8 +242,12 @@ func tokenPlanToSDK(token *casdoorsdk.Token, plan TokenResourceModel, createdTim
 	token.Code = plan.Code.ValueString()
 	token.AccessToken = plan.AccessToken.ValueString()
 	token.RefreshToken = plan.RefreshToken.ValueString()
-	token.IdToken = plan.IdToken.ValueString()
-	token.SessionId = plan.SessionId.ValueString()
+	if isConfigured(plan.IdToken) {
+		token.IdToken = plan.IdToken.ValueString()
+	}
+	if isConfigured(plan.SessionId) {
+		token.SessionId = plan.SessionId.ValueString()
+	}
 	token.ExpiresIn = int(plan.ExpiresIn.ValueInt64())
 	token.Scope = plan.Scope.ValueString()
 	token.TokenType = plan.TokenType.ValueString()
@@ -286,8 +294,15 @@ func (r *TokenResource) Create(ctx context.Context, req resource.CreateRequest, 
 		plan.RefreshToken = types.StringValue(createdToken.RefreshToken)
 		plan.AccessTokenHash = types.StringValue(createdToken.AccessTokenHash)
 		plan.RefreshTokenHash = types.StringValue(createdToken.RefreshTokenHash)
-		plan.IdToken = types.StringValue(createdToken.IdToken)
 		plan.IdTokenHash = types.StringValue(createdToken.IdTokenHash)
+		token = createdToken
+	}
+
+	if plan.IdToken.IsUnknown() {
+		plan.IdToken = types.StringValue(token.IdToken)
+	}
+	if plan.SessionId.IsUnknown() {
+		plan.SessionId = types.StringValue(token.SessionId)
 	}
 
 	plan.ID = types.StringValue(plan.Owner.ValueString() + "/" + plan.Name.ValueString())
@@ -372,6 +387,13 @@ func (r *TokenResource) Update(ctx context.Context, req resource.UpdateRequest, 
 	ok, err := r.client.UpdateToken(token)
 	if sdkError(&resp.Diagnostics, ok, err, fmt.Sprintf("updating token %q", plan.Name.ValueString())) {
 		return
+	}
+
+	if plan.IdToken.IsUnknown() {
+		plan.IdToken = types.StringValue(token.IdToken)
+	}
+	if plan.SessionId.IsUnknown() {
+		plan.SessionId = types.StringValue(token.SessionId)
 	}
 
 	plan.ID = types.StringValue(plan.Owner.ValueString() + "/" + plan.Name.ValueString())

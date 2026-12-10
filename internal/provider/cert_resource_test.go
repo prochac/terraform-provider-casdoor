@@ -9,6 +9,7 @@ import (
 	"github.com/casdoor/casdoor-go-sdk/casdoorsdk"
 	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
 )
 
 func TestAccCertResource_basic(t *testing.T) {
@@ -123,4 +124,60 @@ resource "casdoor_cert" "test" {
   private_key  = %q
 }
 `, name, displayName, testCertPEM, testPrivateKeyPEM)
+}
+
+// TestAccCertResource_importKeepsKeyPair guards against an update of an
+// imported certificate, whose PEM data is not in the configuration, making
+// Casdoor generate a new key pair.
+func TestAccCertResource_importKeepsKeyPair(t *testing.T) {
+	config := setupTestConfig(t)
+	rName := "tf-test-" + acctest.RandStringFromCharSet(8, acctest.CharSetAlphaNum)
+	resourceName := "casdoor_cert.test"
+	certConfig := func(displayName string) string {
+		return testAccProviderConfig(config) + fmt.Sprintf(`
+resource "casdoor_cert" "test" {
+  owner        = "admin"
+  name         = %q
+  display_name = %q
+}
+`, rName, displayName)
+	}
+
+	ok, err := testSDKClient(config).AddCert(&casdoorsdk.Cert{
+		Owner: "admin", Name: rName, DisplayName: "Test Cert", Scope: "JWT", Type: "x509",
+		CryptoAlgorithm: "RS256", BitSize: 4096, ExpireInYears: 20,
+		Certificate: testCertPEM, PrivateKey: testPrivateKeyPEM,
+	})
+	if err != nil || !ok {
+		t.Fatalf("creating certificate %q: ok=%t err=%v", rName, ok, err)
+	}
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(config),
+		Steps: []resource.TestStep{
+			{
+				Config:             certConfig("Test Cert"),
+				ResourceName:       resourceName,
+				ImportState:        true,
+				ImportStateId:      "admin/" + rName,
+				ImportStatePersist: true,
+			},
+			{
+				Config: certConfig("Renamed Cert"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "display_name", "Renamed Cert"),
+					func(*terraform.State) error {
+						cert, err := testSDKClient(config).GetCert("admin/" + rName)
+						if err != nil || cert == nil {
+							return fmt.Errorf("get certificate %q: %v", rName, err)
+						}
+						if cert.Certificate != testCertPEM || cert.PrivateKey != testPrivateKeyPEM {
+							return fmt.Errorf("the update replaced the key pair of certificate %q", rName)
+						}
+						return nil
+					},
+				),
+			},
+		},
+	})
 }

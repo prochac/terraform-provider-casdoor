@@ -14,6 +14,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64default"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
@@ -114,7 +115,9 @@ func (r *LdapResource) Schema(_ context.Context, _ resource.SchemaRequest, resp 
 				Description: "Whether users synced from this LDAP server may reset a forgotten password through Casdoor (Casdoor 4.x). The bind account needs write access to the directory for this to work.",
 				Optional:    true,
 				Computed:    true,
-				Default:     booldefault.StaticBool(false),
+				PlanModifiers: []planmodifier.Bool{
+					boolplanmodifier.UseStateForUnknown(),
+				},
 			},
 			"username": schema.StringAttribute{
 				Description: "The bind DN (Distinguished Name) for authenticating to the LDAP server.",
@@ -223,7 +226,9 @@ func ldapPlanToSDK(ctx context.Context, ldap *casdoorsdk.Ldap, plan LdapResource
 	ldap.Port = int(plan.Port.ValueInt64())
 	ldap.EnableSsl = plan.EnableSsl.ValueBool()
 	ldap.AllowSelfSignedCert = plan.AllowSelfSignedCert.ValueBool()
-	ldap.EnablePasswordReset = plan.EnablePasswordReset.ValueBool()
+	if isConfigured(plan.EnablePasswordReset) {
+		ldap.EnablePasswordReset = plan.EnablePasswordReset.ValueBool()
+	}
 	ldap.Username = plan.Username.ValueString()
 	ldap.Password = plan.Password.ValueString()
 	ldap.BaseDn = plan.BaseDn.ValueString()
@@ -276,6 +281,10 @@ func (r *LdapResource) Create(ctx context.Context, req resource.CreateRequest, r
 	if createdLdap != nil {
 		plan.CreatedTime = types.StringValue(createdLdap.CreatedTime)
 		plan.LastSync = types.StringValue(createdLdap.LastSync)
+	}
+
+	if plan.EnablePasswordReset.IsUnknown() {
+		plan.EnablePasswordReset = types.BoolValue(ldap.EnablePasswordReset)
 	}
 
 	// Set list values to null if empty to match plan.
@@ -394,6 +403,10 @@ func (r *LdapResource) Update(ctx context.Context, req resource.UpdateRequest, r
 	ok, err := r.client.UpdateLdap(ldap)
 	if sdkError(&resp.Diagnostics, ok, err, fmt.Sprintf("updating LDAP %q", plan.Id.ValueString())) {
 		return
+	}
+
+	if plan.EnablePasswordReset.IsUnknown() {
+		plan.EnablePasswordReset = types.BoolValue(ldap.EnablePasswordReset)
 	}
 
 	// Set list values to null if empty to match plan.

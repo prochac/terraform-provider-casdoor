@@ -13,8 +13,10 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/float64default"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64default"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
@@ -532,30 +534,42 @@ func (r *OrganizationResource) Schema(_ context.Context, _ resource.SchemaReques
 				Description: "Number of recent passwords, the current one included, that a user cannot reuse when changing the password (Casdoor 4.x); capped at 24, and 0 or 1 only rejects the current password.",
 				Optional:    true,
 				Computed:    true,
-				Default:     int64default.StaticInt64(0),
+				PlanModifiers: []planmodifier.Int64{
+					int64planmodifier.UseStateForUnknown(),
+				},
 			},
 			"default_token_fields": schema.ListAttribute{
 				Description: "Token fields (the JWT-Custom claim set) given to new applications of the organization that do not set their own (Casdoor 4.x).",
 				Optional:    true,
+				Computed:    true,
 				ElementType: types.StringType,
+				PlanModifiers: []planmodifier.List{
+					listplanmodifier.UseStateForUnknown(),
+				},
 			},
 			"enable_exclusive_signin": schema.BoolAttribute{
 				Description: "Whether to limit the number of concurrent sign-in sessions of the organization's users to `max_sessions` (Casdoor 4.x).",
 				Optional:    true,
 				Computed:    true,
-				Default:     booldefault.StaticBool(false),
+				PlanModifiers: []planmodifier.Bool{
+					boolplanmodifier.UseStateForUnknown(),
+				},
 			},
 			"max_sessions": schema.Int64Attribute{
 				Description: "Maximum concurrent sessions per user when `enable_exclusive_signin` is set (Casdoor 4.x); 0 or 1 allows a single session, older sessions are signed out.",
 				Optional:    true,
 				Computed:    true,
-				Default:     int64default.StaticInt64(0),
+				PlanModifiers: []planmodifier.Int64{
+					int64planmodifier.UseStateForUnknown(),
+				},
 			},
 			"disable_console": schema.BoolAttribute{
 				Description: "Whether to block the Casdoor web console for the organization's non-admin users (Casdoor 4.x). Enforced by the web UI only; the API is not affected.",
 				Optional:    true,
 				Computed:    true,
-				Default:     booldefault.StaticBool(false),
+				PlanModifiers: []planmodifier.Bool{
+					boolplanmodifier.UseStateForUnknown(),
+				},
 			},
 		},
 	}
@@ -701,11 +715,43 @@ func organizationPlanToSDK(ctx context.Context, org *casdoorsdk.Organization, pl
 	org.BalanceCurrency = plan.BalanceCurrency.ValueString()
 	org.AccountMenu = plan.AccountMenu.ValueString()
 	org.DcrPolicy = plan.DcrPolicy.ValueString()
-	org.PasswordHistoryCount = int(plan.PasswordHistoryCount.ValueInt64())
-	org.DefaultTokenFields = defaultTokenFields
-	org.EnableExclusiveSignin = plan.EnableExclusiveSignin.ValueBool()
-	org.MaxSessions = int(plan.MaxSessions.ValueInt64())
-	org.DisableConsole = plan.DisableConsole.ValueBool()
+	if isConfigured(plan.PasswordHistoryCount) {
+		org.PasswordHistoryCount = int(plan.PasswordHistoryCount.ValueInt64())
+	}
+	if isConfigured(plan.DefaultTokenFields) {
+		org.DefaultTokenFields = defaultTokenFields
+	}
+	if isConfigured(plan.EnableExclusiveSignin) {
+		org.EnableExclusiveSignin = plan.EnableExclusiveSignin.ValueBool()
+	}
+	if isConfigured(plan.MaxSessions) {
+		org.MaxSessions = int(plan.MaxSessions.ValueInt64())
+	}
+	if isConfigured(plan.DisableConsole) {
+		org.DisableConsole = plan.DisableConsole.ValueBool()
+	}
+
+	return diags
+}
+
+// resolveUnconfiguredOrganization sets the plan's unknown optional attributes,
+// the ones left out of the configuration, to what the server has.
+func resolveUnconfiguredOrganization(ctx context.Context, plan *OrganizationResourceModel, org *casdoorsdk.Organization) diag.Diagnostics {
+	if plan.PasswordHistoryCount.IsUnknown() {
+		plan.PasswordHistoryCount = types.Int64Value(int64(org.PasswordHistoryCount))
+	}
+	if plan.EnableExclusiveSignin.IsUnknown() {
+		plan.EnableExclusiveSignin = types.BoolValue(org.EnableExclusiveSignin)
+	}
+	if plan.MaxSessions.IsUnknown() {
+		plan.MaxSessions = types.Int64Value(int64(org.MaxSessions))
+	}
+	if plan.DisableConsole.IsUnknown() {
+		plan.DisableConsole = types.BoolValue(org.DisableConsole)
+	}
+
+	var diags diag.Diagnostics
+	plan.DefaultTokenFields, diags = resolveStringList(ctx, plan.DefaultTokenFields, org.DefaultTokenFields)
 
 	return diags
 }
@@ -767,8 +813,7 @@ func (r *OrganizationResource) Create(ctx context.Context, req resource.CreateRe
 		resp.Diagnostics.Append(diags...)
 		plan.WidgetItems, diags = stringListFromSDK(ctx, createdOrg.WidgetItems)
 		resp.Diagnostics.Append(diags...)
-		plan.DefaultTokenFields, diags = stringListFromSDK(ctx, createdOrg.DefaultTokenFields)
-		resp.Diagnostics.Append(diags...)
+		resp.Diagnostics.Append(resolveUnconfiguredOrganization(ctx, &plan, createdOrg)...)
 		if len(createdOrg.MfaItems) == 0 {
 			plan.MfaItems = types.ListNull(types.ObjectType{AttrTypes: MfaItemAttrTypes()})
 		}
@@ -885,7 +930,7 @@ func (r *OrganizationResource) Read(ctx context.Context, req resource.ReadReques
 	resp.Diagnostics.Append(diags...)
 	state.WidgetItems, diags = stringListFromSDK(ctx, org.WidgetItems)
 	resp.Diagnostics.Append(diags...)
-	state.DefaultTokenFields, diags = stringListFromSDK(ctx, org.DefaultTokenFields)
+	state.DefaultTokenFields, diags = readStringList(ctx, state.DefaultTokenFields, org.DefaultTokenFields)
 	resp.Diagnostics.Append(diags...)
 
 	// Convert ThemeData to object type.
@@ -985,8 +1030,7 @@ func (r *OrganizationResource) Update(ctx context.Context, req resource.UpdateRe
 	resp.Diagnostics.Append(diags...)
 	plan.WidgetItems, diags = stringListFromSDK(ctx, org.WidgetItems)
 	resp.Diagnostics.Append(diags...)
-	plan.DefaultTokenFields, diags = stringListFromSDK(ctx, org.DefaultTokenFields)
-	resp.Diagnostics.Append(diags...)
+	resp.Diagnostics.Append(resolveUnconfiguredOrganization(ctx, &plan, org)...)
 	if len(org.MfaItems) == 0 {
 		plan.MfaItems = types.ListNull(types.ObjectType{AttrTypes: MfaItemAttrTypes()})
 	}

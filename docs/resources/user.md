@@ -104,7 +104,7 @@ resource "casdoor_user" "admin" {
 - `need_update_password` (Boolean) Whether the user needs to update their password.
 - `original_refresh_token` (String, Sensitive) The user's original refresh token.
 - `original_token` (String, Sensitive) The user's original token.
-- `password` (String, Sensitive) The user's password. Note: This is write-only and will not be read back from Casdoor.
+- `password` (String, Sensitive) The user's password. Note: This is write-only and will not be read back from Casdoor. A bcrypt or argon2id hash is stored as it is when the user is created with a matching `password_type`.
 - `password_type` (String, Deprecated) The password hashing type. Casdoor sets it when it hashes `password`, using the organization's password type.
 - `permanent_avatar` (String) URL of the permanent avatar.
 - `phone` (String) The user's phone number.

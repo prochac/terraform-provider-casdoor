@@ -34,6 +34,18 @@ var (
 	_ resource.ResourceWithModifyPlan  = &UserResource{}
 )
 
+// socialLoginOidc is the social_logins key added after v0.1.0. State written by
+// v0.1.0 never has it, so a link found on the server is neither read into nor
+// cleared from such a map until the configuration names it. Otherwise the
+// upgrade would plan to unlink the user.
+const socialLoginOidc = "oidc"
+
+func hasSocialLogin(logins types.Map, key string) bool {
+	_, ok := logins.Elements()[key]
+
+	return ok
+}
+
 // socialLoginFields maps TF map keys to SDK User struct getters/setters.
 var socialLoginFields = []struct {
 	Key string
@@ -117,7 +129,7 @@ var socialLoginFields = []struct {
 	{"zoom", func(u *casdoorsdk.User) string { return u.Zoom }, func(u *casdoorsdk.User, v string) { u.Zoom = v }},
 	{"metamask", func(u *casdoorsdk.User) string { return u.MetaMask }, func(u *casdoorsdk.User, v string) { u.MetaMask = v }},
 	{"web3onboard", func(u *casdoorsdk.User) string { return u.Web3Onboard }, func(u *casdoorsdk.User, v string) { u.Web3Onboard = v }},
-	{"oidc", func(u *casdoorsdk.User) string { return u.Oidc }, func(u *casdoorsdk.User, v string) { u.Oidc = v }},
+	{socialLoginOidc, func(u *casdoorsdk.User) string { return u.Oidc }, func(u *casdoorsdk.User, v string) { u.Oidc = v }},
 	{"custom", func(u *casdoorsdk.User) string { return u.Custom }, func(u *casdoorsdk.User, v string) { u.Custom = v }},
 	{"custom2", func(u *casdoorsdk.User) string { return u.Custom2 }, func(u *casdoorsdk.User, v string) { u.Custom2 = v }},
 	{"custom3", func(u *casdoorsdk.User) string { return u.Custom3 }, func(u *casdoorsdk.User, v string) { u.Custom3 = v }},
@@ -375,9 +387,10 @@ func (r *UserResource) Schema(_ context.Context, _ resource.SchemaRequest, resp 
 				Default:     stringdefault.StaticString("normal-user"),
 			},
 			"password": schema.StringAttribute{
-				Description: "The user's password. Note: This is write-only and will not be read back from Casdoor.",
-				Optional:    true,
-				Sensitive:   true,
+				Description: "The user's password. Note: This is write-only and will not be read back from Casdoor. " +
+					"A bcrypt or argon2id hash is stored as it is when the user is created with a matching `password_type`.",
+				Optional:  true,
+				Sensitive: true,
 			},
 			"password_type": schema.StringAttribute{
 				Description: "The password hashing type. Casdoor sets it when it hashes `password`, using the " +
@@ -1168,14 +1181,14 @@ func (r *UserResource) Configure(_ context.Context, req resource.ConfigureReques
 	r.client = client
 }
 
-// userPlanToSDK converts a UserResourceModel into a casdoorsdk.User struct.
-// createdTime and updatedTime are passed explicitly because Create and Update
-// handle them differently. internalID is the Casdoor-internal Id field
-// (populated only during Update).
 // userPlanToSDK applies a UserResourceModel onto user, leaving fields the
 // provider does not manage untouched. Update passes the user fetched from the
 // server, because Casdoor overwrites every update-user column.
-func userPlanToSDK(ctx context.Context, user *casdoorsdk.User, plan UserResourceModel, createdTime, updatedTime, internalID string) diag.Diagnostics {
+//
+// createdTime and updatedTime are passed explicitly because Create and Update
+// handle them differently. priorSocialLogins is the map in the state and
+// internalID the Casdoor-internal Id; both are only set by Update.
+func userPlanToSDK(ctx context.Context, user *casdoorsdk.User, plan UserResourceModel, priorSocialLogins types.Map, createdTime, updatedTime, internalID string) diag.Diagnostics {
 	var diags diag.Diagnostics
 
 	groups, d := stringListToSDK(ctx, plan.Groups)
@@ -1313,7 +1326,9 @@ func userPlanToSDK(ctx context.Context, user *casdoorsdk.User, plan UserResource
 	user.DisplayName = plan.DisplayName.ValueString()
 	user.FirstName = plan.FirstName.ValueString()
 	user.LastName = plan.LastName.ValueString()
-	user.Avatar = plan.Avatar.ValueString()
+	if isConfigured(plan.Avatar) {
+		user.Avatar = plan.Avatar.ValueString()
+	}
 	user.Email = plan.Email.ValueString()
 	user.EmailVerified = plan.EmailVerified.ValueBool()
 	user.Phone = plan.Phone.ValueString()
@@ -1331,8 +1346,12 @@ func userPlanToSDK(ctx context.Context, user *casdoorsdk.User, plan UserResource
 	user.Education = plan.Education.ValueString()
 	user.Score = int(plan.Score.ValueInt64())
 	user.Karma = int(plan.Karma.ValueInt64())
-	user.Ranking = int(plan.Ranking.ValueInt64())
-	user.UidNumber = int(plan.UidNumber.ValueInt64())
+	if isConfigured(plan.Ranking) {
+		user.Ranking = int(plan.Ranking.ValueInt64())
+	}
+	if isConfigured(plan.UidNumber) {
+		user.UidNumber = int(plan.UidNumber.ValueInt64())
+	}
 	user.IsAdmin = plan.IsAdmin.ValueBool()
 	user.IsForbidden = plan.IsForbidden.ValueBool()
 	user.IsDeleted = plan.IsDeleted.ValueBool()
@@ -1383,6 +1402,9 @@ func userPlanToSDK(ctx context.Context, user *casdoorsdk.User, plan UserResource
 	// Set social login fields on the SDK struct. The map is authoritative, so
 	// a provider missing from it is cleared.
 	for _, f := range socialLoginFields {
+		if f.Key == socialLoginOidc && !hasSocialLogin(plan.SocialLogins, f.Key) && !hasSocialLogin(priorSocialLogins, f.Key) {
+			continue
+		}
 		f.Set(user, socialLogins[f.Key])
 	}
 
@@ -1403,7 +1425,7 @@ func (r *UserResource) Create(ctx context.Context, req resource.CreateRequest, r
 	}
 
 	user := &casdoorsdk.User{}
-	diags := userPlanToSDK(ctx, user, plan, createdTime, createdTime, "")
+	diags := userPlanToSDK(ctx, user, plan, types.MapNull(types.StringType), createdTime, createdTime, "")
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -1636,6 +1658,9 @@ func (r *UserResource) Read(ctx context.Context, req resource.ReadRequest, resp 
 	socialLoginsMap := make(map[string]attr.Value)
 	for _, f := range socialLoginFields {
 		v := f.Get(user)
+		if f.Key == socialLoginOidc && !state.SocialLogins.IsNull() && !hasSocialLogin(state.SocialLogins, f.Key) {
+			continue
+		}
 		if v != "" {
 			socialLoginsMap[f.Key] = types.StringValue(v)
 		}
@@ -1850,7 +1875,7 @@ func (r *UserResource) Update(ctx context.Context, req resource.UpdateRequest, r
 	// The password is set on its own above, so update-user gets neither it
 	// nor its type. The internal Id is immutable and kept as Casdoor has it.
 	passwordType := user.PasswordType
-	resp.Diagnostics.Append(userPlanToSDK(ctx, user, plan, plan.CreatedTime.ValueString(), user.UpdatedTime, user.Id)...)
+	resp.Diagnostics.Append(userPlanToSDK(ctx, user, plan, state.SocialLogins, plan.CreatedTime.ValueString(), user.UpdatedTime, user.Id)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -1958,16 +1983,30 @@ func (r *UserResource) ImportState(ctx context.Context, req resource.ImportState
 	importStateOwnerName(ctx, req, resp)
 }
 
-// passwordTypeToSDK returns the password type to send with password. Casdoor
+// passwordTypeToSDK returns the password type to create a user with. Casdoor
 // stores a password with a non-plain type as an already hashed value, so it is
 // left empty whenever a plaintext password is sent, letting Casdoor hash it
 // with the organization's password type.
 func passwordTypeToSDK(password string, passwordType types.String) string {
-	if password != "" {
+	if password != "" && !isPasswordHash(password, passwordType) {
 		return ""
 	}
 
 	return passwordType.ValueString()
+}
+
+// isPasswordHash reports whether password is a hash of the configured type, as
+// used to create users with passwords migrated from another system. Only types
+// whose hashes name their algorithm can be told from a plaintext password.
+func isPasswordHash(password string, passwordType types.String) bool {
+	switch passwordType.ValueString() {
+	case "bcrypt":
+		return len(password) == 60 && strings.HasPrefix(password, "$2")
+	case "argon2id":
+		return strings.HasPrefix(password, "$argon2id$")
+	default:
+		return false
+	}
 }
 
 // ModifyPlan leaves the attributes Casdoor recomputes when it hashes a changed
@@ -1997,6 +2036,17 @@ func (r *UserResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRe
 					state.PasswordType.ValueString(), configPasswordType.ValueString()),
 			)
 		}
+
+		return
+	}
+
+	if isPasswordHash(plan.Password.ValueString(), configPasswordType) {
+		resp.Diagnostics.AddAttributeError(
+			path.Root("password"),
+			"Cannot Set a Hashed Password",
+			"Casdoor stores an already hashed password only when it creates the user, and would hash it again here. "+
+				"Set the plaintext password, or remove password to keep the current one.",
+		)
 
 		return
 	}

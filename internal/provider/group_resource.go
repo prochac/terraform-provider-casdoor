@@ -238,7 +238,7 @@ func groupPlanToSDK(ctx context.Context, group *casdoorsdk.Group, plan GroupReso
 	group.IsTopGroup = plan.IsTopGroup.ValueBool()
 	group.Users = users
 	group.IsEnabled = plan.IsEnabled.ValueBool()
-	if !plan.GidNumber.IsUnknown() {
+	if isConfigured(plan.GidNumber) {
 		group.GidNumber = int(plan.GidNumber.ValueInt64())
 	}
 

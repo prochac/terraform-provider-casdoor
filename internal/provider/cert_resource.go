@@ -122,12 +122,18 @@ func (r *CertResource) Schema(_ context.Context, _ resource.SchemaRequest, resp 
 				Description: "The X.509 certificate (PEM format).",
 				Optional:    true,
 				Computed:    true,
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.UseStateForUnknown(),
+				},
 			},
 			"private_key": schema.StringAttribute{
 				Description: "The private key (PEM format).",
 				Optional:    true,
 				Computed:    true,
 				Sensitive:   true,
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.UseStateForUnknown(),
+				},
 			},
 		},
 	}
@@ -163,8 +169,14 @@ func certPlanToSDK(cert *casdoorsdk.Cert, plan CertResourceModel, createdTime st
 	cert.CryptoAlgorithm = plan.CryptoAlgorithm.ValueString()
 	cert.BitSize = int(plan.BitSize.ValueInt64())
 	cert.ExpireInYears = int(plan.ExpireInYears.ValueInt64())
-	cert.Certificate = plan.Certificate.ValueString()
-	cert.PrivateKey = plan.PrivateKey.ValueString()
+	// Casdoor generates a new key pair when these are empty, so an imported
+	// certificate configured without them must send back the current ones.
+	if isConfigured(plan.Certificate) {
+		cert.Certificate = plan.Certificate.ValueString()
+	}
+	if isConfigured(plan.PrivateKey) {
+		cert.PrivateKey = plan.PrivateKey.ValueString()
+	}
 }
 
 func (r *CertResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -303,6 +315,13 @@ func (r *CertResource) Update(ctx context.Context, req resource.UpdateRequest, r
 	ok, err := r.client.UpdateCert(cert)
 	if sdkError(&resp.Diagnostics, ok, err, fmt.Sprintf("updating certificate %q", plan.Name.ValueString())) {
 		return
+	}
+
+	if plan.Certificate.IsUnknown() {
+		plan.Certificate = types.StringValue(cert.Certificate)
+	}
+	if plan.PrivateKey.IsUnknown() {
+		plan.PrivateKey = types.StringValue(cert.PrivateKey)
 	}
 
 	plan.ID = types.StringValue(plan.Owner.ValueString() + "/" + plan.Name.ValueString())
