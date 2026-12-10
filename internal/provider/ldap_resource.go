@@ -54,6 +54,9 @@ type LdapResourceModel struct {
 	LastSync            types.String `tfsdk:"last_sync"`
 }
 
+// ldapSecrets are the attributes that Casdoor may mask.
+var ldapSecrets = []string{"password"}
+
 func NewLdapResource() resource.Resource {
 	return &LdapResource{}
 }
@@ -292,12 +295,10 @@ func (r *LdapResource) Create(ctx context.Context, req resource.CreateRequest, r
 	}
 
 	// Set list values to null if empty to match plan.
-	plan.FilterFields, diags = stringListFromSDK(ctx, ldap.FilterFields)
+	plan.FilterFields, diags = stringListState(ctx, plan.FilterFields, ldap.FilterFields)
 	resp.Diagnostics.Append(diags...)
-	if len(ldap.CustomAttributes) == 0 {
-		plan.CustomAttributes = types.MapNull(types.StringType)
-	}
 
+	resp.Diagnostics.Append(recordSecrets(ctx, resp.Private, req.Config, ldapSecrets...)...)
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 }
 
@@ -333,7 +334,10 @@ func (r *LdapResource) Read(ctx context.Context, req resource.ReadRequest, resp 
 	state.AllowSelfSignedCert = types.BoolValue(ldap.AllowSelfSignedCert)
 	state.EnablePasswordReset = types.BoolValue(ldap.EnablePasswordReset)
 	state.Username = types.StringValue(ldap.Username)
-	state.Password = readSecret(state.Password, ldap.Password)
+	secrets, secretDiags := newSecretReader(ctx, req.Private)
+	resp.Diagnostics.Append(secretDiags...)
+	state.Password = secrets.read("password", state.Password, ldap.Password)
+	resp.Diagnostics.Append(secrets.save(ctx, resp.Private)...)
 	state.BaseDn = types.StringValue(ldap.BaseDn)
 	state.Filter = types.StringValue(ldap.Filter)
 	state.DefaultGroup = types.StringValue(ldap.DefaultGroup)
@@ -342,7 +346,7 @@ func (r *LdapResource) Read(ctx context.Context, req resource.ReadRequest, resp 
 	state.LastSync = types.StringValue(ldap.LastSync)
 
 	var diags diag.Diagnostics
-	state.FilterFields, diags = stringListFromSDK(ctx, ldap.FilterFields)
+	state.FilterFields, diags = stringListState(ctx, state.FilterFields, ldap.FilterFields)
 	resp.Diagnostics.Append(diags...)
 
 	// Convert custom_attributes to map type.
@@ -354,7 +358,7 @@ func (r *LdapResource) Read(ctx context.Context, req resource.ReadRequest, resp 
 		customAttrs, diags := types.MapValue(types.StringType, attrValues)
 		resp.Diagnostics.Append(diags...)
 		state.CustomAttributes = customAttrs
-	} else {
+	} else if len(state.CustomAttributes.Elements()) > 0 {
 		state.CustomAttributes = types.MapNull(types.StringType)
 	}
 
@@ -407,12 +411,10 @@ func (r *LdapResource) Update(ctx context.Context, req resource.UpdateRequest, r
 	}
 
 	// Set list values to null if empty to match plan.
-	plan.FilterFields, diags = stringListFromSDK(ctx, ldap.FilterFields)
+	plan.FilterFields, diags = stringListState(ctx, plan.FilterFields, ldap.FilterFields)
 	resp.Diagnostics.Append(diags...)
-	if len(ldap.CustomAttributes) == 0 {
-		plan.CustomAttributes = types.MapNull(types.StringType)
-	}
 
+	resp.Diagnostics.Append(recordSecrets(ctx, resp.Private, req.Config, ldapSecrets...)...)
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 }
 

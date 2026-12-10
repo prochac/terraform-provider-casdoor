@@ -5,11 +5,13 @@ package provider
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/casdoor/casdoor-go-sdk/casdoorsdk"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
@@ -26,6 +28,7 @@ var (
 	_ resource.Resource                = &IdpResource{}
 	_ resource.ResourceWithConfigure   = &IdpResource{}
 	_ resource.ResourceWithImportState = &IdpResource{}
+	_ resource.ResourceWithModifyPlan  = &IdpResource{}
 )
 
 type IdpResource struct {
@@ -81,6 +84,9 @@ type IdpResourceModel struct {
 
 	RequireMessageAuthenticator types.Bool `tfsdk:"require_message_authenticator"`
 }
+
+// idpSecrets are the attributes that Casdoor may mask.
+var idpSecrets = []string{"client_secret", "client_secret_2", "content", "metadata"}
 
 func NewIdpResource() resource.Resource {
 	return &IdpResource{}
@@ -413,6 +419,10 @@ func (r *IdpResource) Configure(_ context.Context, req resource.ConfigureRequest
 // the server, because Casdoor overwrites every column on update, and the prior
 // state.
 func idpPlanToSDK(ctx context.Context, provider *casdoorsdk.Provider, plan, prior IdpResourceModel, createdTime string) diag.Diagnostics {
+	// Casdoor takes a masked content or metadata as unchanged only for the type
+	// that has such a secret, and would store the mask for another.
+	typeChanged := !plan.Type.Equal(prior.Type)
+
 	var diags diag.Diagnostics
 
 	var userMapping map[string]string
@@ -457,6 +467,9 @@ func idpPlanToSDK(ctx context.Context, provider *casdoorsdk.Provider, plan, prio
 	provider.DisableSsl = plan.DisableSSL.ValueBool()
 	provider.Title = plan.Title.ValueString()
 	provider.Content = secretToSDK(provider.Content, plan.Content, prior.Content)
+	if typeChanged && provider.Content == maskedSecret {
+		provider.Content = ""
+	}
 	provider.Receiver = plan.Receiver.ValueString()
 	provider.RegionId = plan.RegionID.ValueString()
 	provider.SignName = plan.SignName.ValueString()
@@ -468,6 +481,9 @@ func idpPlanToSDK(ctx context.Context, provider *casdoorsdk.Provider, plan, prio
 	provider.Bucket = plan.Bucket.ValueString()
 	provider.PathPrefix = plan.PathPrefix.ValueString()
 	provider.Metadata = secretToSDK(provider.Metadata, plan.Metadata, prior.Metadata)
+	if typeChanged && provider.Metadata == maskedSecret {
+		provider.Metadata = ""
+	}
 	provider.IdP = plan.IdP.ValueString()
 	provider.IssuerUrl = plan.IssuerURL.ValueString()
 	provider.EnableSignAuthnRequest = plan.EnableSignAuthnRequest.ValueBool()
@@ -528,6 +544,7 @@ func (r *IdpResource) Create(ctx context.Context, req resource.CreateRequest, re
 	}
 
 	plan.ID = types.StringValue(plan.Owner.ValueString() + "/" + plan.Name.ValueString())
+	resp.Diagnostics.Append(recordSecrets(ctx, resp.Private, req.Config, idpSecrets...)...)
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 }
 
@@ -563,9 +580,11 @@ func (r *IdpResource) Read(ctx context.Context, req resource.ReadRequest, resp *
 	state.SubType = types.StringValue(provider.SubType)
 	state.Method = types.StringValue(provider.Method)
 	state.ClientID = types.StringValue(provider.ClientId)
-	state.ClientSecret = readSecret(state.ClientSecret, provider.ClientSecret)
+	secrets, secretDiags := newSecretReader(ctx, req.Private)
+	resp.Diagnostics.Append(secretDiags...)
+	state.ClientSecret = secrets.read("client_secret", state.ClientSecret, provider.ClientSecret)
 	state.ClientID2 = types.StringValue(provider.ClientId2)
-	state.ClientSecret2 = readSecret(state.ClientSecret2, provider.ClientSecret2)
+	state.ClientSecret2 = secrets.read("client_secret_2", state.ClientSecret2, provider.ClientSecret2)
 	state.Cert = types.StringValue(provider.Cert)
 	state.CustomAuthURL = types.StringValue(provider.CustomAuthUrl)
 	state.CustomTokenURL = types.StringValue(provider.CustomTokenUrl)
@@ -578,7 +597,7 @@ func (r *IdpResource) Read(ctx context.Context, req resource.ReadRequest, resp *
 	state.Title = types.StringValue(provider.Title)
 	// Casdoor 4.x masks the content of WeChat and the metadata of Google Chat
 	// providers.
-	state.Content = readSecret(state.Content, provider.Content)
+	state.Content = secrets.read("content", state.Content, provider.Content)
 	state.Receiver = types.StringValue(provider.Receiver)
 	state.RegionID = types.StringValue(provider.RegionId)
 	state.SignName = types.StringValue(provider.SignName)
@@ -589,7 +608,8 @@ func (r *IdpResource) Read(ctx context.Context, req resource.ReadRequest, resp *
 	state.Domain = types.StringValue(provider.Domain)
 	state.Bucket = types.StringValue(provider.Bucket)
 	state.PathPrefix = types.StringValue(provider.PathPrefix)
-	state.Metadata = readSecret(state.Metadata, provider.Metadata)
+	state.Metadata = secrets.read("metadata", state.Metadata, provider.Metadata)
+	resp.Diagnostics.Append(secrets.save(ctx, resp.Private)...)
 	state.IdP = types.StringValue(provider.IdP)
 	state.IssuerURL = types.StringValue(provider.IssuerUrl)
 	state.EnableSignAuthnRequest = types.BoolValue(provider.EnableSignAuthnRequest)
@@ -672,7 +692,40 @@ func (r *IdpResource) Update(ctx context.Context, req resource.UpdateRequest, re
 	}
 
 	plan.ID = types.StringValue(plan.Owner.ValueString() + "/" + plan.Name.ValueString())
+	resp.Diagnostics.Append(recordSecrets(ctx, resp.Private, req.Config, idpSecrets...)...)
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
+}
+
+// ModifyPlan shows that changing the type clears a content or metadata that
+// Terraform does not know, because Casdoor does not return it.
+func (r *IdpResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	if req.State.Raw.IsNull() || req.Plan.Raw.IsNull() {
+		return
+	}
+
+	var planType, stateType types.String
+	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("type"), &planType)...)
+	resp.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root("type"), &stateType)...)
+	var record secretRecord
+	_, diags := getPrivate(ctx, req.Private, privateSecrets, &record)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() || planType.Equal(stateType) {
+		return
+	}
+
+	for _, attribute := range []string{"content", "metadata"} {
+		var plan, state types.String
+		resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root(attribute), &plan)...)
+		resp.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root(attribute), &state)...)
+		if plan.IsUnknown() || plan.ValueString() != "" || !state.IsNull() && !slices.Contains(record.Unmanaged, attribute) {
+			continue
+		}
+
+		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root(attribute), "")...)
+		resp.Diagnostics.AddAttributeWarning(path.Root(attribute), "Secret Will Be Cleared",
+			fmt.Sprintf("Casdoor has a %s that was set outside Terraform and keeps it only for the type %q. "+
+				"Changing the type clears it. Set %s to keep a value.", attribute, stateType.ValueString(), attribute))
+	}
 }
 
 func (r *IdpResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {

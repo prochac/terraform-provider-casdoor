@@ -210,13 +210,13 @@ func (r *RoleResource) Create(ctx context.Context, req resource.CreateRequest, r
 	}
 
 	// Set list values to null if empty.
-	plan.Users, diags = stringListFromSDK(ctx, role.Users)
+	plan.Users, diags = stringListState(ctx, plan.Users, role.Users)
 	resp.Diagnostics.Append(diags...)
-	plan.Groups, diags = stringListFromSDK(ctx, role.Groups)
+	plan.Groups, diags = stringListState(ctx, plan.Groups, role.Groups)
 	resp.Diagnostics.Append(diags...)
-	plan.Roles, diags = stringListFromSDK(ctx, role.Roles)
+	plan.Roles, diags = stringListState(ctx, plan.Roles, role.Roles)
 	resp.Diagnostics.Append(diags...)
-	plan.Domains, diags = stringListFromSDK(ctx, role.Domains)
+	plan.Domains, diags = stringListState(ctx, plan.Domains, role.Domains)
 	resp.Diagnostics.Append(diags...)
 
 	plan.ID = types.StringValue(plan.Owner.ValueString() + "/" + plan.Name.ValueString())
@@ -255,13 +255,13 @@ func (r *RoleResource) Read(ctx context.Context, req resource.ReadRequest, resp 
 
 	var diags diag.Diagnostics
 
-	state.Users, diags = stringListFromSDK(ctx, role.Users)
+	state.Users, diags = stringListState(ctx, state.Users, role.Users)
 	resp.Diagnostics.Append(diags...)
-	state.Groups, diags = stringListFromSDK(ctx, role.Groups)
+	state.Groups, diags = stringListState(ctx, state.Groups, role.Groups)
 	resp.Diagnostics.Append(diags...)
-	state.Roles, diags = stringListFromSDK(ctx, role.Roles)
+	state.Roles, diags = stringListState(ctx, state.Roles, role.Roles)
 	resp.Diagnostics.Append(diags...)
-	state.Domains, diags = stringListFromSDK(ctx, role.Domains)
+	state.Domains, diags = stringListState(ctx, state.Domains, role.Domains)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -307,13 +307,13 @@ func (r *RoleResource) Update(ctx context.Context, req resource.UpdateRequest, r
 	}
 
 	// Set list values to null if empty.
-	plan.Users, diags = stringListFromSDK(ctx, role.Users)
+	plan.Users, diags = stringListState(ctx, plan.Users, role.Users)
 	resp.Diagnostics.Append(diags...)
-	plan.Groups, diags = stringListFromSDK(ctx, role.Groups)
+	plan.Groups, diags = stringListState(ctx, plan.Groups, role.Groups)
 	resp.Diagnostics.Append(diags...)
-	plan.Roles, diags = stringListFromSDK(ctx, role.Roles)
+	plan.Roles, diags = stringListState(ctx, plan.Roles, role.Roles)
 	resp.Diagnostics.Append(diags...)
-	plan.Domains, diags = stringListFromSDK(ctx, role.Domains)
+	plan.Domains, diags = stringListState(ctx, plan.Domains, role.Domains)
 	resp.Diagnostics.Append(diags...)
 
 	plan.ID = types.StringValue(plan.Owner.ValueString() + "/" + plan.Name.ValueString())

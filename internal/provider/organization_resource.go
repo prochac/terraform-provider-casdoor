@@ -29,6 +29,7 @@ var (
 	_ resource.Resource                = &OrganizationResource{}
 	_ resource.ResourceWithConfigure   = &OrganizationResource{}
 	_ resource.ResourceWithImportState = &OrganizationResource{}
+	_ resource.ResourceWithModifyPlan  = &OrganizationResource{}
 )
 
 type OrganizationResource struct {
@@ -171,6 +172,9 @@ type OrganizationResourceModel struct {
 	MaxSessions            types.Int64   `tfsdk:"max_sessions"`
 	DisableConsole         types.Bool    `tfsdk:"disable_console"`
 }
+
+// organizationSecrets are the attributes that Casdoor may mask.
+var organizationSecrets = []string{"master_password", "default_password", "master_verification_code"}
 
 func NewOrganizationResource() resource.Resource {
 	return &OrganizationResource{}
@@ -669,15 +673,19 @@ func organizationPlanToSDK(ctx context.Context, org *casdoorsdk.Organization, pl
 		if diags.HasError() {
 			return diags
 		}
-		current := newItemsByKey(org.AccountItems, func(i *casdoorsdk.AccountItem) string { return i.Name })
+		names := make([]string, 0, len(accountModels))
 		for _, a := range accountModels {
-			item := current.take(a.Name.ValueString())
-			item.Name = a.Name.ValueString()
-			item.Visible = a.Visible.ValueBool()
-			item.ViewRule = a.ViewRule.ValueString()
-			item.ModifyRule = a.ModifyRule.ValueString()
-			item.Regex = a.Regex.ValueString()
-			accountItems = append(accountItems, item)
+			names = append(names, a.Name.ValueString())
+		}
+		items := newListItems(org.AccountItems, func(i *casdoorsdk.AccountItem) string { return i.Name }, names, false)
+		for _, a := range accountModels {
+			accountItems = append(accountItems, items.build(a.Name.ValueString(), func(item *casdoorsdk.AccountItem) {
+				item.Name = a.Name.ValueString()
+				item.Visible = a.Visible.ValueBool()
+				item.ViewRule = a.ViewRule.ValueString()
+				item.ModifyRule = a.ModifyRule.ValueString()
+				item.Regex = a.Regex.ValueString()
+			}))
 		}
 	}
 
@@ -808,25 +816,25 @@ func (r *OrganizationResource) Create(ctx context.Context, req resource.CreateRe
 		plan.CreatedTime = types.StringValue(createdOrg.CreatedTime)
 		plan.BalanceCurrency = types.StringValue(createdOrg.BalanceCurrency)
 
-		plan.PasswordOptions, diags = stringListFromSDK(ctx, createdOrg.PasswordOptions)
+		plan.PasswordOptions, diags = stringListState(ctx, plan.PasswordOptions, createdOrg.PasswordOptions)
 		resp.Diagnostics.Append(diags...)
-		plan.CountryCodes, diags = stringListFromSDK(ctx, createdOrg.CountryCodes)
+		plan.CountryCodes, diags = stringListState(ctx, plan.CountryCodes, createdOrg.CountryCodes)
 		resp.Diagnostics.Append(diags...)
-		plan.UserTypes, diags = stringListFromSDK(ctx, createdOrg.UserTypes)
+		plan.UserTypes, diags = stringListState(ctx, plan.UserTypes, createdOrg.UserTypes)
 		resp.Diagnostics.Append(diags...)
-		plan.Tags, diags = stringListFromSDK(ctx, createdOrg.Tags)
+		plan.Tags, diags = stringListState(ctx, plan.Tags, createdOrg.Tags)
 		resp.Diagnostics.Append(diags...)
-		plan.Languages, diags = stringListFromSDK(ctx, createdOrg.Languages)
+		plan.Languages, diags = stringListState(ctx, plan.Languages, createdOrg.Languages)
 		resp.Diagnostics.Append(diags...)
-		plan.NavItems, diags = stringListFromSDK(ctx, createdOrg.NavItems)
+		plan.NavItems, diags = stringListState(ctx, plan.NavItems, createdOrg.NavItems)
 		resp.Diagnostics.Append(diags...)
-		plan.UserNavItems, diags = stringListFromSDK(ctx, createdOrg.UserNavItems)
+		plan.UserNavItems, diags = stringListState(ctx, plan.UserNavItems, createdOrg.UserNavItems)
 		resp.Diagnostics.Append(diags...)
-		plan.WidgetItems, diags = stringListFromSDK(ctx, createdOrg.WidgetItems)
+		plan.WidgetItems, diags = stringListState(ctx, plan.WidgetItems, createdOrg.WidgetItems)
 		resp.Diagnostics.Append(diags...)
 		resp.Diagnostics.Append(resolveUnconfiguredOrganization(ctx, &plan, createdOrg)...)
 		if len(createdOrg.MfaItems) == 0 {
-			plan.MfaItems = types.ListNull(types.ObjectType{AttrTypes: MfaItemAttrTypes()})
+			plan.MfaItems = keepEmptyList(plan.MfaItems, types.ListNull(types.ObjectType{AttrTypes: MfaItemAttrTypes()}))
 		}
 		plan.AccountItems, diags = accountItemsFromSDK(createdOrg.AccountItems)
 		resp.Diagnostics.Append(diags...)
@@ -834,6 +842,7 @@ func (r *OrganizationResource) Create(ctx context.Context, req resource.CreateRe
 
 	plan.ID = types.StringValue(plan.Owner.ValueString() + "/" + plan.Name.ValueString())
 
+	resp.Diagnostics.Append(recordSecrets(ctx, resp.Private, req.Config, organizationSecrets...)...)
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 }
 
@@ -877,9 +886,12 @@ func (r *OrganizationResource) Read(ctx context.Context, req resource.ReadReques
 	state.PasswordExpireDays = types.Int64Value(int64(org.PasswordExpireDays))
 	state.DefaultAvatar = types.StringValue(org.DefaultAvatar)
 	state.DefaultApplication = types.StringValue(org.DefaultApplication)
-	state.MasterPassword = readSecret(state.MasterPassword, org.MasterPassword)
-	state.DefaultPassword = readSecret(state.DefaultPassword, org.DefaultPassword)
-	state.MasterVerificationCode = readSecret(state.MasterVerificationCode, org.MasterVerificationCode)
+	secrets, secretDiags := newSecretReader(ctx, req.Private)
+	resp.Diagnostics.Append(secretDiags...)
+	state.MasterPassword = secrets.read("master_password", state.MasterPassword, org.MasterPassword)
+	state.DefaultPassword = secrets.read("default_password", state.DefaultPassword, org.DefaultPassword)
+	state.MasterVerificationCode = secrets.read("master_verification_code", state.MasterVerificationCode, org.MasterVerificationCode)
+	resp.Diagnostics.Append(secrets.save(ctx, resp.Private)...)
 
 	state.IPWhitelist = types.StringValue(org.IpWhitelist)
 	state.InitScore = types.Int64Value(int64(org.InitScore))
@@ -904,21 +916,21 @@ func (r *OrganizationResource) Read(ctx context.Context, req resource.ReadReques
 	// Convert string slices to list types.
 	var diags diag.Diagnostics
 
-	state.PasswordOptions, diags = stringListFromSDK(ctx, org.PasswordOptions)
+	state.PasswordOptions, diags = stringListState(ctx, state.PasswordOptions, org.PasswordOptions)
 	resp.Diagnostics.Append(diags...)
-	state.CountryCodes, diags = stringListFromSDK(ctx, org.CountryCodes)
+	state.CountryCodes, diags = stringListState(ctx, state.CountryCodes, org.CountryCodes)
 	resp.Diagnostics.Append(diags...)
-	state.UserTypes, diags = stringListFromSDK(ctx, org.UserTypes)
+	state.UserTypes, diags = stringListState(ctx, state.UserTypes, org.UserTypes)
 	resp.Diagnostics.Append(diags...)
-	state.Tags, diags = stringListFromSDK(ctx, org.Tags)
+	state.Tags, diags = stringListState(ctx, state.Tags, org.Tags)
 	resp.Diagnostics.Append(diags...)
-	state.Languages, diags = stringListFromSDK(ctx, org.Languages)
+	state.Languages, diags = stringListState(ctx, state.Languages, org.Languages)
 	resp.Diagnostics.Append(diags...)
-	state.NavItems, diags = stringListFromSDK(ctx, org.NavItems)
+	state.NavItems, diags = stringListState(ctx, state.NavItems, org.NavItems)
 	resp.Diagnostics.Append(diags...)
-	state.UserNavItems, diags = stringListFromSDK(ctx, org.UserNavItems)
+	state.UserNavItems, diags = stringListState(ctx, state.UserNavItems, org.UserNavItems)
 	resp.Diagnostics.Append(diags...)
-	state.WidgetItems, diags = stringListFromSDK(ctx, org.WidgetItems)
+	state.WidgetItems, diags = stringListState(ctx, state.WidgetItems, org.WidgetItems)
 	resp.Diagnostics.Append(diags...)
 	state.DefaultTokenFields, diags = readStringList(ctx, state.DefaultTokenFields, org.DefaultTokenFields)
 	resp.Diagnostics.Append(diags...)
@@ -953,7 +965,7 @@ func (r *OrganizationResource) Read(ctx context.Context, req resource.ReadReques
 		resp.Diagnostics.Append(diags...)
 		state.MfaItems = mfaList
 	} else {
-		state.MfaItems = types.ListNull(types.ObjectType{AttrTypes: MfaItemAttrTypes()})
+		state.MfaItems = keepEmptyList(state.MfaItems, types.ListNull(types.ObjectType{AttrTypes: MfaItemAttrTypes()}))
 	}
 
 	// Convert AccountItems to list of objects.
@@ -1005,32 +1017,38 @@ func (r *OrganizationResource) Update(ctx context.Context, req resource.UpdateRe
 	}
 
 	// Set list values to null if empty to match plan.
-	plan.PasswordOptions, diags = stringListFromSDK(ctx, org.PasswordOptions)
+	plan.PasswordOptions, diags = stringListState(ctx, plan.PasswordOptions, org.PasswordOptions)
 	resp.Diagnostics.Append(diags...)
-	plan.CountryCodes, diags = stringListFromSDK(ctx, org.CountryCodes)
+	plan.CountryCodes, diags = stringListState(ctx, plan.CountryCodes, org.CountryCodes)
 	resp.Diagnostics.Append(diags...)
-	plan.UserTypes, diags = stringListFromSDK(ctx, org.UserTypes)
+	plan.UserTypes, diags = stringListState(ctx, plan.UserTypes, org.UserTypes)
 	resp.Diagnostics.Append(diags...)
-	plan.Tags, diags = stringListFromSDK(ctx, org.Tags)
+	plan.Tags, diags = stringListState(ctx, plan.Tags, org.Tags)
 	resp.Diagnostics.Append(diags...)
-	plan.Languages, diags = stringListFromSDK(ctx, org.Languages)
+	plan.Languages, diags = stringListState(ctx, plan.Languages, org.Languages)
 	resp.Diagnostics.Append(diags...)
-	plan.NavItems, diags = stringListFromSDK(ctx, org.NavItems)
+	plan.NavItems, diags = stringListState(ctx, plan.NavItems, org.NavItems)
 	resp.Diagnostics.Append(diags...)
-	plan.UserNavItems, diags = stringListFromSDK(ctx, org.UserNavItems)
+	plan.UserNavItems, diags = stringListState(ctx, plan.UserNavItems, org.UserNavItems)
 	resp.Diagnostics.Append(diags...)
-	plan.WidgetItems, diags = stringListFromSDK(ctx, org.WidgetItems)
+	plan.WidgetItems, diags = stringListState(ctx, plan.WidgetItems, org.WidgetItems)
 	resp.Diagnostics.Append(diags...)
 	resp.Diagnostics.Append(resolveUnconfiguredOrganization(ctx, &plan, org)...)
 	if len(org.MfaItems) == 0 {
-		plan.MfaItems = types.ListNull(types.ObjectType{AttrTypes: MfaItemAttrTypes()})
+		plan.MfaItems = keepEmptyList(plan.MfaItems, types.ListNull(types.ObjectType{AttrTypes: MfaItemAttrTypes()}))
 	}
 	plan.AccountItems, diags = accountItemsFromSDK(org.AccountItems)
 	resp.Diagnostics.Append(diags...)
 
 	plan.ID = types.StringValue(plan.Owner.ValueString() + "/" + plan.Name.ValueString())
 
+	resp.Diagnostics.Append(recordSecrets(ctx, resp.Private, req.Config, organizationSecrets...)...)
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
+}
+
+// ModifyPlan warns about nested entries that an update cannot tell apart.
+func (r *OrganizationResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	warnDuplicateNames(ctx, req, resp, "account_items", "tab")
 }
 
 func (r *OrganizationResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {

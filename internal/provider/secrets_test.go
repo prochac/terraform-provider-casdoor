@@ -5,14 +5,17 @@ package provider
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
 
 	"github.com/casdoor/casdoor-go-sdk/casdoorsdk"
 	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/knownvalue"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
+	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
 )
 
 // secretResource describes a resource with attributes that Casdoor returns
@@ -68,7 +71,24 @@ resource "casdoor_provider" "test" {
 `, rName, label, extra)
 			},
 			object:  map[string]any{"owner": "admin", "name": rName, "displayName": "One", "category": "OAuth", "type": "WeChat"},
-			secrets: map[string]string{"client_secret": "clientSecret", "client_secret_2": "clientSecret2"},
+			secrets: map[string]string{"client_secret": "clientSecret", "client_secret_2": "clientSecret2", "content": "content"},
+		},
+		"google_chat": {
+			address: "casdoor_provider.test", kind: "provider", id: "admin/" + rName,
+			config: func(label, extra string) string {
+				return fmt.Sprintf(`
+resource "casdoor_provider" "test" {
+  owner        = "admin"
+  name         = %q
+  display_name = %q
+  category     = "Notification"
+  type         = "Google Chat"
+  %s
+}
+`, rName, label, extra)
+			},
+			object:  map[string]any{"owner": "admin", "name": rName, "displayName": "One", "category": "Notification", "type": "Google Chat"},
+			secrets: map[string]string{"metadata": "metadata"},
 		},
 		"syncer": {
 			address: "casdoor_syncer.test", kind: "syncer", id: "admin/" + rName,
@@ -115,6 +135,35 @@ resource "casdoor_ldap" "test" {
 	}
 }
 
+// maskedOnly drops the attributes that this Casdoor version returns unmasked.
+// Those show in the plan like any other.
+func (r secretResource) maskedOnly(t *testing.T, config CasdoorTestConfig) secretResource {
+	t.Helper()
+
+	client := testSDKClient(config)
+	probe := maps.Clone(r.object)
+	for _, field := range r.secrets {
+		probe[field] = "probe"
+	}
+	addCasdoorObject(t, client, r.kind, probe)
+	object := getCasdoorObject(t, client, r.kind, r.id)
+	data, err := json.Marshal(probe)
+	if err != nil {
+		t.Fatalf("Failed to encode %s: %v", r.kind, err)
+	}
+	if _, err := client.DoPost("delete-"+r.kind, nil, data, false, false); err != nil {
+		t.Fatalf("Failed to delete %s: %v", r.kind, err)
+	}
+
+	r.secrets = maps.Clone(r.secrets)
+	maps.DeleteFunc(r.secrets, func(_, field string) bool { return object[field] != maskedSecret })
+	if len(r.secrets) == 0 {
+		t.Skipf("This Casdoor version does not mask the secrets of %s", r.address)
+	}
+
+	return r
+}
+
 // withSecrets returns the configuration with every secret set to value.
 func (r secretResource) withSecrets(label, value string) string {
 	var extra strings.Builder
@@ -152,10 +201,10 @@ func (r secretResource) setInConsole(t *testing.T, config CasdoorTestConfig) {
 // TestAccSecrets_setOutsideTerraform checks that an update keeps the secrets
 // that only the server knows, and that the configuration can still clear them.
 func TestAccSecrets_setOutsideTerraform(t *testing.T) {
-	for _, name := range []string{"organization", "provider", "syncer"} {
+	for _, name := range []string{"organization", "provider", "google_chat", "syncer"} {
 		t.Run(name, func(t *testing.T) {
 			config := setupTestConfig(t)
-			r := secretResources(config)[name]
+			r := secretResources(config)[name].maskedOnly(t, config)
 			plain := func(label string) string { return testAccProviderConfig(config) + r.config(label, "") }
 			secret := func(value string) string { return testAccProviderConfig(config) + r.withSecrets("Two", value) }
 			updates := resource.ConfigPlanChecks{
@@ -176,6 +225,15 @@ func TestAccSecrets_setOutsideTerraform(t *testing.T) {
 					{Config: plain("Two"), Check: r.check(t, config, true)},
 					// An explicit empty value clears it, and the plan says so.
 					{Config: secret(""), ConfigPlanChecks: updates, Check: r.check(t, config, false)},
+					// Setting it again does not plan to clear it once more.
+					{
+						PreConfig: func() { r.setInConsole(t, config) },
+						Config:    secret(""),
+						ConfigPlanChecks: resource.ConfigPlanChecks{
+							PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+						},
+						Check: r.check(t, config, true),
+					},
 					{Config: secret("configured"), ConfigPlanChecks: updates, Check: r.check(t, config, true)},
 					// Removing a configured secret clears it, as in v0.1.0.
 					{Config: plain("Two"), ConfigPlanChecks: updates, Check: r.check(t, config, false)},
@@ -188,10 +246,10 @@ func TestAccSecrets_setOutsideTerraform(t *testing.T) {
 // TestAccSecrets_import checks that updating an imported object keeps the
 // secrets that its configuration leaves out.
 func TestAccSecrets_import(t *testing.T) {
-	for _, name := range []string{"organization", "provider", "syncer", "ldap"} {
+	for _, name := range []string{"organization", "provider", "google_chat", "syncer", "ldap"} {
 		t.Run(name, func(t *testing.T) {
 			config := setupTestConfig(t)
-			r := secretResources(config)[name]
+			r := secretResources(config)[name].maskedOnly(t, config)
 			for _, field := range r.secrets {
 				r.object[field] = "console-secret"
 			}
@@ -256,6 +314,168 @@ func TestAccIdpResource_maskedFields(t *testing.T) {
 			},
 		},
 	})
+}
+
+// TestAccUpgrade_emptySecrets checks that the upgrade never clears a secret by
+// itself: one that the configuration sets to "", while its value was set in the
+// Casdoor console, is kept until the configuration changes.
+func TestAccUpgrade_emptySecrets(t *testing.T) {
+	config := setupUpgradeTest(t)
+
+	for _, name := range []string{"organization", "provider", "google_chat", "syncer", "ldap"} {
+		t.Run(name, func(t *testing.T) {
+			r := secretResources(config)[name].maskedOnly(t, config)
+			secrets := func(label, value string) string {
+				return upgradeProviderConfig(config) + r.withSecrets(label, value)
+			}
+			published := map[string]resource.ExternalProvider{
+				"casdoor": {Source: upgradeRegistry + "/prochac/casdoor", VersionConstraint: upgradeFromVersion},
+			}
+			current := testAccProtoV6ProviderFactories(config)
+			emptyPlan := resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}}
+			updates := resource.ConfigPlanChecks{
+				PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(r.address, plancheck.ResourceActionUpdate)},
+			}
+
+			first := resource.TestStep{ExternalProviders: published, Config: secrets("One", "")}
+			if r.required {
+				// Casdoor does not create it without a secret, but v0.1.0 writes
+				// an empty one to the state of an imported object. It can import
+				// LDAP servers only from Casdoor 3.x, which ignores the owner.
+				for _, field := range r.secrets {
+					r.object[field] = "console-secret"
+				}
+				addCasdoorObject(t, testSDKClient(config), r.kind, r.object)
+				id := fmt.Sprint(r.object["id"])
+				if ldap, err := testSDKClient(config).GetLdap("/" + id); err != nil || ldap == nil {
+					t.Skipf("v0.1.0 cannot import from this Casdoor version: %v", err)
+				}
+				first.ResourceName, first.ImportStateId = r.address, id
+				first.ImportState, first.ImportStatePersist = true, true
+			}
+			steps := []resource.TestStep{
+				first,
+				{
+					PreConfig:                func() { r.setInConsole(t, config) },
+					ProtoV6ProviderFactories: current,
+					Config:                   secrets("One", ""),
+					ConfigPlanChecks:         emptyPlan,
+					Check:                    r.check(t, config, true),
+				},
+				{ProtoV6ProviderFactories: current, Config: secrets("Two", ""), ConfigPlanChecks: updates, Check: r.check(t, config, true)},
+				{ProtoV6ProviderFactories: current, Config: secrets("Two", "configured"), ConfigPlanChecks: updates, Check: r.check(t, config, true)},
+			}
+			if !r.required {
+				steps = append(steps, resource.TestStep{
+					ProtoV6ProviderFactories: current, Config: secrets("Two", ""), ConfigPlanChecks: updates, Check: r.check(t, config, false),
+				})
+			}
+			resource.Test(t, resource.TestCase{Steps: steps})
+		})
+	}
+}
+
+// TestAccUpgrade_emptyManagedAccountPassword checks the same for the passwords
+// of managed accounts, which Casdoor masks since 4.29.
+func TestAccUpgrade_emptyManagedAccountPassword(t *testing.T) {
+	config := setupUpgradeTest(t)
+	enableBuiltInUserCreation(t, config)
+	client := testSDKClient(config)
+	rName := "tf-test-" + acctest.RandStringFromCharSet(8, acctest.CharSetAlphaNum)
+	id := config.OrganizationName + "/" + rName
+	userConfig := func(label, password string) string {
+		return upgradeProviderConfig(config) + fmt.Sprintf(`
+resource "casdoor_user" "test" {
+  owner            = %q
+  name             = %q
+  display_name     = %q
+  managed_accounts = [{ application = "crm", username = "ann", password = %q, signin_url = "" }]
+}
+`, config.OrganizationName, rName, label, password)
+	}
+	password := func() any {
+		accounts, _ := getCasdoorObject(t, client, "user", id)["managedAccounts"].([]any)
+		if len(accounts) != 1 {
+			t.Fatalf("The user has managed accounts %v, want one", accounts)
+		}
+		account, _ := accounts[0].(map[string]any)
+
+		return account["password"]
+	}
+	check := func(want any) resource.TestCheckFunc {
+		return func(*terraform.State) error {
+			if got := password(); got != want {
+				return fmt.Errorf("the password is %q, want %q", got, want)
+			}
+			return nil
+		}
+	}
+	current := testAccProtoV6ProviderFactories(config)
+
+	resource.Test(t, resource.TestCase{Steps: []resource.TestStep{
+		{
+			ExternalProviders: map[string]resource.ExternalProvider{
+				"casdoor": {Source: upgradeRegistry + "/prochac/casdoor", VersionConstraint: upgradeFromVersion},
+			},
+			Config: userConfig("One", ""),
+		},
+		{
+			PreConfig: func() {
+				editCasdoorObject(t, client, "user", id, func(user map[string]any) {
+					user["managedAccounts"] = []map[string]string{{"application": "crm", "username": "ann", "password": "console-secret"}}
+				})
+				if password() != maskedSecret {
+					t.Skip("This Casdoor version does not mask the passwords of managed accounts")
+				}
+			},
+			ProtoV6ProviderFactories: current,
+			Config:                   userConfig("One", ""),
+			ConfigPlanChecks:         resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}},
+		},
+		{ProtoV6ProviderFactories: current, Config: userConfig("Two", ""), Check: check(maskedSecret)},
+		{ProtoV6ProviderFactories: current, Config: userConfig("Two", "configured"), Check: check(maskedSecret)},
+		{ProtoV6ProviderFactories: current, Config: userConfig("Two", ""), Check: check("")},
+	}})
+}
+
+// TestAccIdpResource_typeChange checks that a masked value is not stored as
+// "***" when the new type of the provider has no such secret.
+func TestAccIdpResource_typeChange(t *testing.T) {
+	types := map[string][2]string{"provider": {"WeChat", "QQ"}, "google_chat": {"Google Chat", "Slack"}}
+	for name, names := range types {
+		t.Run(name, func(t *testing.T) {
+			config := setupTestConfig(t)
+			r := secretResources(config)[name].maskedOnly(t, config)
+			attribute := "content"
+			if name == "google_chat" {
+				attribute = "metadata"
+			}
+			if r.secrets[attribute] == "" {
+				t.Skipf("This Casdoor version does not mask %s", attribute)
+			}
+			changed := testAccProviderConfig(config) + strings.ReplaceAll(r.config("One", ""), names[0], names[1])
+
+			resource.Test(t, resource.TestCase{
+				ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(config),
+				Steps: []resource.TestStep{
+					{Config: testAccProviderConfig(config) + r.config("One", "")},
+					{PreConfig: func() { r.setInConsole(t, config) }, RefreshState: true},
+					{
+						Config: changed,
+						ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+							plancheck.ExpectKnownValue(r.address, tfjsonpath.New(attribute), knownvalue.StringExact("")),
+						}},
+						Check: func(*terraform.State) error {
+							if got := getCasdoorObject(t, testSDKClient(config), r.kind, r.id)[attribute]; got != "" {
+								return fmt.Errorf("%s is %q, want it empty", attribute, got)
+							}
+							return nil
+						},
+					},
+				},
+			})
+		})
+	}
 }
 
 func addCasdoorObject(t *testing.T, client *casdoorsdk.Client, kind string, object map[string]any) {

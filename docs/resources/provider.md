@@ -278,8 +278,8 @@ resource "casdoor_provider" "notification_slack" {
 - `cert` (String) The certificate name for this provider.
 - `client_id` (String) The OAuth client ID.
 - `client_id_2` (String) Secondary client ID (for some providers).
-- `client_secret` (String, Sensitive) The OAuth client secret. Casdoor does not return it, so a change made outside Terraform does not show in the plan. One set outside Terraform is kept while this is omitted. An empty string clears it, and so does removing a configured one.
-- `client_secret_2` (String, Sensitive) Secondary client secret (for some providers). Casdoor does not return it, so a change made outside Terraform does not show in the plan. One set outside Terraform is kept while this is omitted. An empty string clears it, and so does removing a configured one.
+- `client_secret` (String, Sensitive) The OAuth client secret. Casdoor does not return it, so a change made outside Terraform does not show in the plan. One set outside Terraform is kept as long as this is not changed. Changing it to an empty string clears it, and so does removing a configured one.
+- `client_secret_2` (String, Sensitive) Secondary client secret (for some providers). Casdoor does not return it, so a change made outside Terraform does not show in the plan. One set outside Terraform is kept as long as this is not changed. Changing it to an empty string clears it, and so does removing a configured one.
 - `content` (String) Content for email/SMS templates.
 - `custom_auth_url` (String) Custom authorization URL for OAuth.
 - `custom_logo` (String) Custom logo URL for the provider.

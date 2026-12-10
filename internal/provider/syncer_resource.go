@@ -70,6 +70,9 @@ type SyncerResourceModel struct {
 	IsEnabled        types.Bool   `tfsdk:"is_enabled"`
 }
 
+// syncerSecrets are the attributes that Casdoor may mask.
+var syncerSecrets = []string{"password"}
+
 func NewSyncerResource() resource.Resource {
 	return &SyncerResource{}
 }
@@ -474,10 +477,11 @@ func (r *SyncerResource) Create(ctx context.Context, req resource.CreateRequest,
 			resp.Diagnostics.AddError("Error Converting Table Columns", err.Error())
 			return
 		}
-		plan.TableColumns = tableColumnsList
+		plan.TableColumns = keepEmptyList(plan.TableColumns, tableColumnsList)
 	}
 
 	plan.ID = types.StringValue(plan.Owner.ValueString() + "/" + plan.Name.ValueString())
+	resp.Diagnostics.Append(recordSecrets(ctx, resp.Private, req.Config, syncerSecrets...)...)
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 }
 
@@ -512,7 +516,10 @@ func (r *SyncerResource) Read(ctx context.Context, req resource.ReadRequest, res
 	state.Host = types.StringValue(syncer.Host)
 	state.Port = types.Int64Value(int64(syncer.Port))
 	state.User = types.StringValue(syncer.User)
-	state.Password = readSecret(state.Password, syncer.Password)
+	secrets, secretDiags := newSecretReader(ctx, req.Private)
+	resp.Diagnostics.Append(secretDiags...)
+	state.Password = secrets.read("password", state.Password, syncer.Password)
+	resp.Diagnostics.Append(secrets.save(ctx, resp.Private)...)
 	state.DatabaseType = types.StringValue(syncer.DatabaseType)
 	state.SslMode = types.StringValue(syncer.SslMode)
 	state.SshType = types.StringValue(syncer.SshType)
@@ -535,7 +542,7 @@ func (r *SyncerResource) Read(ctx context.Context, req resource.ReadRequest, res
 		resp.Diagnostics.AddError("Error Converting Table Columns", err.Error())
 		return
 	}
-	state.TableColumns = tableColumnsList
+	state.TableColumns = keepEmptyList(state.TableColumns, tableColumnsList)
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
@@ -584,6 +591,7 @@ func (r *SyncerResource) Update(ctx context.Context, req resource.UpdateRequest,
 	}
 
 	plan.ID = types.StringValue(plan.Owner.ValueString() + "/" + plan.Name.ValueString())
+	resp.Diagnostics.Append(recordSecrets(ctx, resp.Private, req.Config, syncerSecrets...)...)
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 }
 

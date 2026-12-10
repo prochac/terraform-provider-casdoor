@@ -118,20 +118,7 @@ func upgradeObjects() []upgradeObject {
 // provider must plan without changes, and the first update after the upgrade
 // must leave every field the configuration does not mention as it was.
 func TestAccUpgrade(t *testing.T) {
-	if os.Getenv(resource.EnvTfAcc) == "" {
-		t.Skipf("Acceptance tests skipped unless env '%s' set", resource.EnvTfAcc)
-	}
-
-	// Makes the test build serve upgradeRegistry/prochac/casdoor, the address in the state of
-	// the published provider. Setenv rules out t.Parallel, so this test does
-	// not use setupTestConfig.
-	t.Setenv(resource.EnvTfAccProviderHost, upgradeRegistry)
-	t.Setenv(resource.EnvTfAccProviderNamespace, "prochac")
-
-	ctx := context.Background()
-	env := setupTestEnv(ctx, t)
-	t.Cleanup(func() { cleanupTestEnv(ctx, t, env) })
-	config := env.Config
+	config := setupUpgradeTest(t)
 	ensureStorageProvider(t, config)
 	client := testSDKClient(config)
 
@@ -202,7 +189,31 @@ func TestAccUpgrade(t *testing.T) {
 	})
 }
 
-func upgradeTestConfig(config CasdoorTestConfig, label, table, host string) string {
+// setupUpgradeTest starts Casdoor for a test that upgrades from the published
+// provider.
+func setupUpgradeTest(t *testing.T) CasdoorTestConfig {
+	t.Helper()
+
+	if os.Getenv(resource.EnvTfAcc) == "" {
+		t.Skipf("Acceptance tests skipped unless env '%s' set", resource.EnvTfAcc)
+	}
+
+	// Makes the test build serve upgradeRegistry/prochac/casdoor, the address in the state of
+	// the published provider. Setenv rules out t.Parallel, so this test does
+	// not use setupTestConfig.
+	t.Setenv(resource.EnvTfAccProviderHost, upgradeRegistry)
+	t.Setenv(resource.EnvTfAccProviderNamespace, "prochac")
+
+	ctx := context.Background()
+	env := setupTestEnv(ctx, t)
+	t.Cleanup(func() { cleanupTestEnv(ctx, t, env) })
+
+	return env.Config
+}
+
+// upgradeProviderConfig is testAccProviderConfig with the address of the
+// published provider.
+func upgradeProviderConfig(config CasdoorTestConfig) string {
 	return `
 terraform {
   required_providers {
@@ -211,7 +222,11 @@ terraform {
     }
   }
 }
-` + testAccProviderConfig(config) +
+` + testAccProviderConfig(config)
+}
+
+func upgradeTestConfig(config CasdoorTestConfig, label, table, host string) string {
+	return upgradeProviderConfig(config) +
 		strings.NewReplacer(
 			"%LABEL%", label, "%TABLE%", table, "%HOST%", host,
 			"%CERTIFICATE%", testCertPEM, "%PRIVATE_KEY%", testPrivateKeyPEM,

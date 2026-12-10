@@ -140,6 +140,141 @@ resource "casdoor_application" "test" {
 	})
 }
 
+// TestAccApplicationResource_duplicateNames checks that fields without an
+// attribute never move to another entry with the same name. Casdoor has a use
+// for such entries: it picks a provider by rule and country code.
+func TestAccApplicationResource_duplicateNames(t *testing.T) {
+	config := setupTestConfig(t)
+	client := testSDKClient(config)
+	rName := "tf-test-" + acctest.RandStringFromCharSet(8, acctest.CharSetAlphaNum)
+	id := "admin/" + rName
+	addCasdoorObject(t, client, "provider", map[string]any{
+		"owner": "admin", "name": rName, "displayName": "Mail", "category": "Email", "type": "Default",
+	})
+	appConfig := func(label string, rules, values []string) string {
+		var providers, attributes strings.Builder
+		for _, rule := range rules {
+			fmt.Fprintf(&providers, `{
+      owner = "admin", name = %q, can_sign_up = true, can_sign_in = true, can_unlink = true
+      prompted = false, rule = %q, signup_group = ""
+    },
+`, rName, rule)
+		}
+		for _, value := range values {
+			fmt.Fprintf(&attributes, "{ name = \"x\", value = %q, type = \"String\" },\n", value)
+		}
+		return testAccProviderConfig(config) + fmt.Sprintf(`
+resource "casdoor_application" "test" {
+  name             = %q
+  display_name     = %q
+  organization     = %q
+  providers        = [%s]
+  token_attributes = [%s]
+}
+`, rName, label, config.OrganizationName, providers.String(), attributes.String())
+	}
+	check := func(bindingRules, categories []string) resource.TestCheckFunc {
+		return func(*terraform.State) error {
+			app := getCasdoorObject(t, client, "application", id)
+			for field, want := range map[string][]string{"bindingRule": bindingRules, "category": categories} {
+				list := map[string]string{"bindingRule": "providers", "category": "tokenAttributes"}[field]
+				var got []string
+				for _, value := range itemFields(app, list, field) {
+					_, value, _ = strings.Cut(value, "=")
+					got = append(got, value)
+				}
+				if !reflect.DeepEqual(got, want) {
+					return fmt.Errorf("%s: %q, want %q", field, got, want)
+				}
+			}
+			return nil
+		}
+	}
+	const never, field, none = "[]interface {}{}", `"Existing Field"`, `""`
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(config),
+		Steps: []resource.TestStep{
+			{Config: appConfig("One", []string{"signup"}, []string{"Email"})},
+			{
+				PreConfig: func() {
+					editCasdoorObject(t, client, "application", id, func(app map[string]any) {
+						editItem(app, "providers", rName, map[string]any{"bindingRule": []string{}})
+						editItem(app, "tokenAttributes", "x", map[string]any{"category": "Existing Field"})
+					})
+				},
+				Config: appConfig("Two", []string{"signup"}, []string{"Email"}),
+				Check:  check([]string{never}, []string{field}),
+			},
+			// Inserted in front. The binding rule is about the provider, so
+			// both entries get it.
+			{
+				Config: appConfig("Two", []string{"reset", "signup"}, []string{"static", "Email"}),
+				Check:  check([]string{never, never}, []string{none, none}),
+			},
+			{
+				Config: appConfig("Three", []string{"signup", "reset"}, []string{"static", "Email"}),
+				Check:  check([]string{never, never}, []string{none, none}),
+			},
+		},
+	})
+}
+
+// TestAccApplicationResource_emptyLists checks that empty lists can be applied.
+// grant_types, signin_methods, signin_items and signup_items are missing,
+// because Casdoor fills in defaults.
+func TestAccApplicationResource_emptyLists(t *testing.T) {
+	config := setupTestConfig(t)
+	rName := "tf-test-" + acctest.RandStringFromCharSet(8, acctest.CharSetAlphaNum)
+	lists := `
+  providers        = []
+  saml_attributes  = []
+  token_attributes = []
+  scopes           = []
+  redirect_uris    = []
+  token_fields     = []
+  tags             = []
+  other_domains    = []
+`
+	appConfig := func(label, lists string) string {
+		return testAccProviderConfig(config) + fmt.Sprintf(`
+resource "casdoor_application" "test" {
+  name         = %q
+  display_name = %q
+  organization = %q
+  %s
+}
+resource "casdoor_user" "test" {
+  owner            = %q
+  name             = %q
+  display_name     = %q
+  groups           = []
+  managed_accounts = []
+}
+resource "casdoor_role" "test" {
+  owner        = %q
+  name         = %q
+  display_name = %q
+  users        = []
+  groups       = []
+  roles        = []
+  domains      = []
+}
+`, rName, label, config.OrganizationName, lists, config.OrganizationName, rName, label, config.OrganizationName, rName, label)
+	}
+	enableBuiltInUserCreation(t, config)
+
+	// Every step plans again after its apply and expects no changes.
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(config),
+		Steps: []resource.TestStep{
+			{Config: appConfig("One", lists)},
+			{Config: appConfig("Two", lists)},
+			{Config: appConfig("Three", "")},
+		},
+	})
+}
+
 // TestAccOrganizationResource_keepsNestedFields checks the same for the tab of
 // account items.
 func TestAccOrganizationResource_keepsNestedFields(t *testing.T) {
