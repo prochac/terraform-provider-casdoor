@@ -9,6 +9,7 @@ import (
 	"github.com/casdoor/casdoor-go-sdk/casdoorsdk"
 	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
 )
 
 // TestCasdoorSDKClient tests the Casdoor SDK client directly to verify connectivity.
@@ -192,4 +193,64 @@ resource "casdoor_organization" "test" {
   display_name = %q
 }
 `, name, displayName)
+}
+
+// TestAccOrganizationResource_defaultTokenFields covers the three meanings of
+// the list: set, left out (kept as it is) and empty (cleared).
+func TestAccOrganizationResource_defaultTokenFields(t *testing.T) {
+	config := setupTestConfig(t)
+	rName := "tf-test-" + acctest.RandStringFromCharSet(8, acctest.CharSetAlphaNum)
+	resourceName := "casdoor_organization.test"
+
+	org, err := testSDKClient(config).GetOrganization("admin/" + config.OrganizationName)
+	if err != nil || org == nil {
+		t.Fatalf("Failed to get organization: %v", err)
+	}
+	org.DefaultTokenFields = []string{"Email"}
+	if _, err := testSDKClient(config).UpdateOrganization(org); err != nil {
+		t.Fatalf("Failed to update organization: %v", err)
+	}
+	if org, err = testSDKClient(config).GetOrganization("admin/" + config.OrganizationName); err != nil || len(org.DefaultTokenFields) == 0 {
+		t.Skipf("This Casdoor version does not store defaultTokenFields (err=%v)", err)
+	}
+
+	orgConfig := func(displayName, attributes string) string {
+		return testAccProviderConfig(config) + fmt.Sprintf(`
+resource "casdoor_organization" "test" {
+  name         = %q
+  display_name = %q
+  %s
+}
+`, rName, displayName, attributes)
+	}
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(config),
+		Steps: []resource.TestStep{
+			{
+				Config: orgConfig("One", `default_token_fields = ["Email", "Phone"]`),
+				Check:  resource.TestCheckResourceAttr(resourceName, "default_token_fields.#", "2"),
+			},
+			{
+				Config: orgConfig("Two", ""),
+				Check:  resource.TestCheckResourceAttr(resourceName, "default_token_fields.#", "2"),
+			},
+			{
+				Config: orgConfig("Two", "default_token_fields = []"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "default_token_fields.#", "0"),
+					func(*terraform.State) error {
+						org, err := testSDKClient(config).GetOrganization("admin/" + rName)
+						if err != nil || org == nil {
+							return fmt.Errorf("get organization %q: %v", rName, err)
+						}
+						if len(org.DefaultTokenFields) != 0 {
+							return fmt.Errorf("the list was not cleared: %v", org.DefaultTokenFields)
+						}
+						return nil
+					},
+				),
+			},
+		},
+	})
 }

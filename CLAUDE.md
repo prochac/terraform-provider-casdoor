@@ -8,7 +8,7 @@ OpenTofu/Terraform Provider for [Casdoor](https://casdoor.org), an Identity and 
 
 ## Tech Stack
 
-- **Language:** Go 1.25+
+- **Language:** Go 1.26+
 - **Framework:** [Terraform Plugin Framework](https://github.com/hashicorp/terraform-plugin-framework) (NOT SDKv2)
 - **Client:** [Casdoor Go SDK](https://github.com/casdoor/casdoor-go-sdk)
 - **Testing:** [Testcontainers for Go](https://github.com/testcontainers/testcontainers-go) (integration tests via Docker)
@@ -40,8 +40,16 @@ OpenTofu/Terraform Provider for [Casdoor](https://casdoor.org), an Identity and 
     - **Create:** Convert Plan model -> SDK struct -> Call SDK `AddX`.
     - **Read:** Call SDK `GetX` -> Convert SDK struct -> State model.
     - **Update:** Convert Plan model -> SDK struct -> Call SDK `UpdateX`.
+      Casdoor overwrites every column, so `Update` fetches the object, applies
+      the plan on top and sends it back. Fields the SDK does not know are added
+      by `unknownFieldKeeper` (`http_client.go`).
     - **Delete:** Call SDK `DeleteX`.
 - **Import:** Implement `ImportState` interface for all resources.
+
+- **New attributes on existing resources:** make them `Optional` + `Computed`
+  with `UseStateForUnknown` and **no `Default`**, send them only when
+  `isConfigured`, and fill them from the server when unknown. A default plans a
+  reset of whatever existing users set in the console.
 
 ### 3. Testing Strategy
 
@@ -55,6 +63,10 @@ OpenTofu/Terraform Provider for [Casdoor](https://casdoor.org), an Identity and 
   is pinned deliberately — never move it to `:latest`. When bumping it, update
   the compatibility table in `provider.go`'s `MarkdownDescription` and run
   `go generate ./...` in the same commit.
+- **Upgrade test:** `TestAccUpgrade` applies `testdata/upgrade/main.tf` with the
+  last published provider, then plans and updates it with the current build.
+  After a release, move `upgradeFromVersion` to it. A new resource needs an
+  entry there and in `upgradeObjects`.
 - **Data Isolation:** Use random suffixes for resource names in tests (e.g.,
   `acctest.RandStringFromCharSet`) to prevent collisions.
 

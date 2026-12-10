@@ -4,11 +4,13 @@ package provider
 
 import (
 	"fmt"
+	"regexp"
 	"testing"
 
 	"github.com/casdoor/casdoor-go-sdk/casdoorsdk"
 	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 )
 
 // TestCasdoorSDKApplicationClient tests the Casdoor SDK client directly for applications.
@@ -293,9 +295,35 @@ func TestAccApplicationResource_configuredClientId(t *testing.T) {
 			},
 			{
 				Config: testAccProviderConfig(config) + testAccApplicationResourceConfigWithClientID(rName, config.OrganizationName, updatedClientID),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionUpdate),
+					},
+				},
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr(resourceName, "client_id", updatedClientID),
 				),
+			},
+			// The ID of another application is rejected and changes nothing.
+			{
+				Config:      testAccProviderConfig(config) + testAccApplicationResourceConfigWithClientID(rName, config.OrganizationName, config.ClientID),
+				ExpectError: regexp.MustCompile("updating application"),
+			},
+			// An empty ID would make Casdoor generate one on create.
+			{
+				Config:      testAccProviderConfig(config) + testAccApplicationResourceConfigWithClientID(rName, config.OrganizationName, ""),
+				ExpectError: regexp.MustCompile("must not be empty"),
+			},
+			// Leaving the ID out keeps it, on a plan and through an update.
+			{
+				Config: testAccProviderConfig(config) + testAccApplicationResourceConfig(rName, config.OrganizationName, "Test App with Client ID"),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+				},
+			},
+			{
+				Config: testAccProviderConfig(config) + testAccApplicationResourceConfig(rName, config.OrganizationName, "Updated App"),
+				Check:  resource.TestCheckResourceAttr(resourceName, "client_id", updatedClientID),
 			},
 			{
 				ResourceName:      resourceName,

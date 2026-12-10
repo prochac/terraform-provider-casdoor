@@ -12,6 +12,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64default"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
@@ -116,7 +117,9 @@ func (r *PricingResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 				Description: "Whether the pricing is limited to invited users (Casdoor 4.x). Invited users are listed in `users`; when that list is empty, the pricing is open to all users of the owner organization.",
 				Optional:    true,
 				Computed:    true,
-				Default:     booldefault.StaticBool(false),
+				PlanModifiers: []planmodifier.Bool{
+					boolplanmodifier.UseStateForUnknown(),
+				},
 			},
 			"users": schema.ListAttribute{
 				Description: "Names of the users allowed to see and buy an invite-only pricing (Casdoor 4.x).",
@@ -182,10 +185,27 @@ func pricingPlanToSDK(ctx context.Context, pricing *casdoorsdk.Pricing, plan Pri
 	pricing.Description = plan.Description.ValueString()
 	pricing.Plans = plans
 	pricing.IsEnabled = plan.IsEnabled.ValueBool()
-	pricing.IsInviteOnly = plan.IsInviteOnly.ValueBool()
-	pricing.Users = users
+	if isConfigured(plan.IsInviteOnly) {
+		pricing.IsInviteOnly = plan.IsInviteOnly.ValueBool()
+	}
+	if isConfigured(plan.Users) {
+		pricing.Users = users
+	}
 	pricing.TrialDuration = int(plan.TrialDuration.ValueInt64())
 	pricing.Application = plan.Application.ValueString()
+
+	return diags
+}
+
+// resolveUnconfiguredPricing sets the plan's unknown optional attributes, the
+// ones left out of the configuration, to what the server has.
+func resolveUnconfiguredPricing(ctx context.Context, plan *PricingResourceModel, pricing *casdoorsdk.Pricing) diag.Diagnostics {
+	if plan.IsInviteOnly.IsUnknown() {
+		plan.IsInviteOnly = types.BoolValue(pricing.IsInviteOnly)
+	}
+
+	var diags diag.Diagnostics
+	plan.Users, diags = resolveStringList(ctx, plan.Users, pricing.Users)
 
 	return diags
 }
@@ -236,8 +256,7 @@ func (r *PricingResource) Create(ctx context.Context, req resource.CreateRequest
 	plan.CreatedTime = types.StringValue(createdPricing.CreatedTime)
 	plansList, _ := types.ListValueFrom(ctx, types.StringType, createdPricing.Plans)
 	plan.Plans = plansList
-	usersList, _ := types.ListValueFrom(ctx, types.StringType, createdPricing.Users)
-	plan.Users = usersList
+	resp.Diagnostics.Append(resolveUnconfiguredPricing(ctx, &plan, createdPricing)...)
 
 	plan.ID = types.StringValue(plan.Owner.ValueString() + "/" + plan.Name.ValueString())
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
@@ -278,8 +297,9 @@ func (r *PricingResource) Read(ctx context.Context, req resource.ReadRequest, re
 
 	plansList, _ := types.ListValueFrom(ctx, types.StringType, pricing.Plans)
 	state.Plans = plansList
-	usersList, _ := types.ListValueFrom(ctx, types.StringType, pricing.Users)
-	state.Users = usersList
+	var diags diag.Diagnostics
+	state.Users, diags = readStringList(ctx, state.Users, pricing.Users)
+	resp.Diagnostics.Append(diags...)
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
@@ -319,6 +339,8 @@ func (r *PricingResource) Update(ctx context.Context, req resource.UpdateRequest
 	if sdkError(&resp.Diagnostics, ok, err, fmt.Sprintf("updating pricing %q", plan.Name.ValueString())) {
 		return
 	}
+
+	resp.Diagnostics.Append(resolveUnconfiguredPricing(ctx, &plan, pricing)...)
 
 	plan.ID = types.StringValue(plan.Owner.ValueString() + "/" + plan.Name.ValueString())
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)

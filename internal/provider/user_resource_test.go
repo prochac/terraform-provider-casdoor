@@ -248,6 +248,82 @@ func TestAccUserResource_preservesUnmanagedFields(t *testing.T) {
 	)
 }
 
+// TestAccUserResource_passwordHash creates a user with the bcrypt hash of a
+// password, which v0.1.0 allowed and migrations from other systems rely on.
+func TestAccUserResource_passwordHash(t *testing.T) {
+	config := setupTestConfig(t)
+	enableBuiltInUserCreation(t, config)
+	rName := "tf-test-" + acctest.RandStringFromCharSet(8, acctest.CharSetAlphaNum)
+	const (
+		hash      = "$2y$04$nj9NhCSyPoloDLK6GdpXFe3BRduavWC7HSifLCGO668xbpfQtypaa" // of "Tf-Secret-1"
+		otherHash = "$2y$04$o9xw6swU72D1YrcW4pwY2eCM8pfdNP2YfU4owdMl4wm4go1Z.JO3S" // of "Tf-Secret-2"
+	)
+	userConfig := func(displayName, password string) string {
+		return testAccProviderConfig(config) + testAccUserResourceConfigWithPassword(config.OrganizationName, rName, displayName, password, `"bcrypt"`)
+	}
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(config),
+		Steps: []resource.TestStep{
+			{Config: userConfig("Test User", hash), Check: testAccCheckUserPassword(config, rName, "Tf-Secret-1")},
+			{Config: userConfig("Updated User", hash), Check: testAccCheckUserPassword(config, rName, "Tf-Secret-1")},
+			{Config: userConfig("Updated User", otherHash), ExpectError: regexp.MustCompile("Cannot Set a Hashed Password")},
+		},
+	})
+}
+
+// TestAccUserResource_oidcLogin checks that an OIDC link is managed once the
+// configuration names it. TestAccUpgrade checks that it is left alone before.
+func TestAccUserResource_oidcLogin(t *testing.T) {
+	config := setupTestConfig(t)
+	enableBuiltInUserCreation(t, config)
+	rName := "tf-test-" + acctest.RandStringFromCharSet(8, acctest.CharSetAlphaNum)
+	userConfig := func(logins string) string {
+		return testAccProviderConfig(config) + fmt.Sprintf(`
+resource "casdoor_user" "test" {
+  owner         = %q
+  name          = %q
+  display_name  = "Test User"
+  social_logins = %s
+}
+`, config.OrganizationName, rName, logins)
+	}
+	checkOidc := func(want string) resource.TestCheckFunc {
+		return func(*terraform.State) error {
+			user, err := testSDKClient(config).GetUser(config.OrganizationName + "/" + rName)
+			if err != nil || user == nil {
+				return fmt.Errorf("get user %q: %v", rName, err)
+			}
+			if user.Oidc != want {
+				return fmt.Errorf("oidc is %q, want %q", user.Oidc, want)
+			}
+			return nil
+		}
+	}
+
+	// Casdoor 3.x has no OIDC links.
+	admin, err := testSDKClient(config).GetUser(config.OrganizationName + "/admin")
+	if err != nil || admin == nil {
+		t.Fatalf("Failed to get the admin user: %v", err)
+	}
+	admin.Oidc = "admin-subject"
+	if _, err := testSDKClient(config).UpdateUser(admin); err != nil {
+		t.Fatalf("Failed to update the admin user: %v", err)
+	}
+	if admin, err = testSDKClient(config).GetUser(config.OrganizationName + "/admin"); err != nil || admin.Oidc == "" {
+		t.Skipf("This Casdoor version does not store oidc (err=%v)", err)
+	}
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(config),
+		Steps: []resource.TestStep{
+			{Config: userConfig(`{ github = "1" }`)},
+			{Config: userConfig(`{ github = "1", oidc = "subject" }`), Check: checkOidc("subject")},
+			{Config: userConfig(`{ github = "1" }`), Check: checkOidc("")},
+		},
+	})
+}
+
 func testAccUserResourceConfig(owner, name, displayName string) string {
 	return fmt.Sprintf(`
 resource "casdoor_user" "test" {

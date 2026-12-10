@@ -69,8 +69,10 @@ KFBQY1dI0zKy3G0C/vPhq4/lX9GvAY+FNnT+p2qLGnwP9E4dH1N1VjpjEmYQ3aIL
 	// server, hiding upstream schema changes until something unrelated breaks.
 	// Bump it deliberately, and update the compatibility table in
 	// provider.go's MarkdownDescription in the same commit.
+	// 4.29.0 is the last image without Casdoor's proprietary ee/ code; CI also
+	// tests a newer one.
 	// Note: image tags carry no "v" prefix, unlike the upstream git tags.
-	casdoorTestImage = "casbin/casdoor-all-in-one:4.23.0"
+	casdoorTestImage = "casbin/casdoor-all-in-one:4.29.0"
 )
 
 // CasdoorTestConfig holds the configuration for connecting to a Casdoor server.
@@ -397,6 +399,12 @@ func testAccPreservesUnmanagedField[T any](t *testing.T, config CasdoorTestConfi
 					f.set(obj)
 					if ok, err := f.update(client, obj); err != nil || !ok {
 						t.Fatalf("Failed to update %q out of band: ok=%v err=%v", f.id, ok, err)
+					}
+					if obj, err = f.get(client, f.id); err != nil || obj == nil {
+						t.Fatalf("Failed to get %q: %v", f.id, err)
+					}
+					if !f.kept(obj) {
+						t.Skip("This Casdoor version does not store the field")
 					}
 				},
 				Config: testAccProviderConfig(config) + updateConfig,

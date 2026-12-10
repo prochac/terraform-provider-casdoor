@@ -446,9 +446,11 @@ func (r *WebhookResource) Delete(ctx context.Context, req resource.DeleteRequest
 		return
 	}
 
+	// Casdoor matches the organization too, and deletes nothing without it.
 	webhook := &casdoorsdk.Webhook{
-		Owner: state.Owner.ValueString(),
-		Name:  state.Name.ValueString(),
+		Owner:        state.Owner.ValueString(),
+		Name:         state.Name.ValueString(),
+		Organization: state.Organization.ValueString(),
 	}
 
 	ok, err := r.client.DeleteWebhook(webhook)
