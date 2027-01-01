@@ -195,6 +195,61 @@ resource "casdoor_organization" "test" {
 `, name, displayName)
 }
 
+// TestAccOrganizationResource_defaultApplication covers the three meanings of
+// the attribute: left out (the server's value, which Casdoor 4.39 and later set
+// to an app-<name> application it creates), set, and empty (cleared).
+func TestAccOrganizationResource_defaultApplication(t *testing.T) {
+	config := setupTestConfig(t)
+	rName := "tf-test-" + acctest.RandStringFromCharSet(8, acctest.CharSetAlphaNum)
+	resourceName := "casdoor_organization.test"
+
+	withDefaultApplication := func(value string) string {
+		return testAccProviderConfig(config) + fmt.Sprintf(`
+resource "casdoor_organization" "test" {
+  name                = %q
+  display_name        = "Test Organization"
+  default_application = %q
+}
+`, rName, value)
+	}
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(config),
+		Steps: []resource.TestStep{
+			// Left out on create: whatever the server chose, with a clean plan.
+			{
+				Config: testAccProviderConfig(config) + testAccOrganizationResourceConfig(rName, "Test Organization"),
+				// TestCheckResourceAttrWith treats "" as not set, so read the
+				// state: servers before 4.39 leave the attribute empty.
+				Check: func(s *terraform.State) error {
+					rs, ok := s.RootModule().Resources[resourceName]
+					if !ok {
+						return fmt.Errorf("%s not found in state", resourceName)
+					}
+					value := rs.Primary.Attributes["default_application"]
+					if value != "" && value != "app-"+rName {
+						return fmt.Errorf("default_application = %q, want \"\" or %q", value, "app-"+rName)
+					}
+					return nil
+				},
+			},
+			{
+				Config: withDefaultApplication(config.ApplicationName),
+				Check:  resource.TestCheckResourceAttr(resourceName, "default_application", config.ApplicationName),
+			},
+			// Left out on update: kept as it is.
+			{
+				Config: testAccProviderConfig(config) + testAccOrganizationResourceConfig(rName, "Test Organization"),
+				Check:  resource.TestCheckResourceAttr(resourceName, "default_application", config.ApplicationName),
+			},
+			{
+				Config: withDefaultApplication(""),
+				Check:  resource.TestCheckResourceAttr(resourceName, "default_application", ""),
+			},
+		},
+	})
+}
+
 // TestAccOrganizationResource_defaultTokenFields covers the three meanings of
 // the list: set, left out (kept as it is) and empty (cleared).
 func TestAccOrganizationResource_defaultTokenFields(t *testing.T) {

@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+BUG FIXES:
+
+* `casdoor_organization`: `default_application` no longer plans a reset to
+  `""` when it is left out of the configuration. Casdoor 4.39 creates an
+  `app-<name>` application with every organization and sets it as the
+  default, so against 4.39 every plan showed a change. Left out, the attribute
+  now keeps what the server has. Tested with Casdoor 4.39.0 as well.
+
+BEHAVIOR CHANGES:
+
+* `casdoor_organization`: removing `default_application` from a configuration
+  no longer clears it in Casdoor; set `default_application = ""` to clear it.
+  State written by earlier releases plans without changes.
+
 NOTES:
 
 * Updated indirect dependencies, including `grpc` to v1.86.0 and `go-plugin`

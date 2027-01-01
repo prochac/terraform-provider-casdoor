@@ -308,10 +308,12 @@ func (r *OrganizationResource) Schema(_ context.Context, _ resource.SchemaReques
 				Default:     stringdefault.StaticString(""),
 			},
 			"default_application": schema.StringAttribute{
-				Description: "The default application name for this organization.",
+				Description: "The default application name for this organization. Left out, it keeps what the server has: Casdoor 4.39 and later create an `app-<name>` application with the organization and set it here. Set it to `\"\"` to clear it.",
 				Optional:    true,
 				Computed:    true,
-				Default:     stringdefault.StaticString(""),
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.UseStateForUnknown(),
+				},
 			},
 			"user_types": schema.ListAttribute{
 				Description: "List of user types allowed in the organization.",
@@ -706,7 +708,6 @@ func organizationPlanToSDK(ctx context.Context, org *casdoorsdk.Organization, pl
 	org.PasswordExpireDays = int(plan.PasswordExpireDays.ValueInt64())
 	org.CountryCodes = countryCodes
 	org.DefaultAvatar = plan.DefaultAvatar.ValueString()
-	org.DefaultApplication = plan.DefaultApplication.ValueString()
 	org.UserTypes = userTypes
 	org.Tags = tags
 	org.Languages = languages
@@ -734,6 +735,9 @@ func organizationPlanToSDK(ctx context.Context, org *casdoorsdk.Organization, pl
 	org.BalanceCurrency = plan.BalanceCurrency.ValueString()
 	org.AccountMenu = plan.AccountMenu.ValueString()
 	org.DcrPolicy = plan.DcrPolicy.ValueString()
+	if isConfigured(plan.DefaultApplication) {
+		org.DefaultApplication = plan.DefaultApplication.ValueString()
+	}
 	if isConfigured(plan.PasswordHistoryCount) {
 		org.PasswordHistoryCount = int(plan.PasswordHistoryCount.ValueInt64())
 	}
@@ -756,6 +760,9 @@ func organizationPlanToSDK(ctx context.Context, org *casdoorsdk.Organization, pl
 // resolveUnconfiguredOrganization sets the plan's unknown optional attributes,
 // the ones left out of the configuration, to what the server has.
 func resolveUnconfiguredOrganization(ctx context.Context, plan *OrganizationResourceModel, org *casdoorsdk.Organization) diag.Diagnostics {
+	if plan.DefaultApplication.IsUnknown() {
+		plan.DefaultApplication = types.StringValue(org.DefaultApplication)
+	}
 	if plan.PasswordHistoryCount.IsUnknown() {
 		plan.PasswordHistoryCount = types.Int64Value(int64(org.PasswordHistoryCount))
 	}

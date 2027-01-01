@@ -407,7 +407,7 @@ resource "casdoor_organization" "secure" {
 - `balance_currency` (String) The balance currency.
 - `country_codes` (List of String) List of allowed country codes.
 - `dcr_policy` (String) The dynamic client registration policy.
-- `default_application` (String) The default application name for this organization.
+- `default_application` (String) The default application name for this organization. Left out, it keeps what the server has: Casdoor 4.39 and later create an `app-<name>` application with the organization and set it here. Set it to `""` to clear it.
 - `default_avatar` (String) The default avatar URL for users.
 - `default_password` (String, Sensitive) The default password for new users. Casdoor does not return it, so a change made outside Terraform does not show in the plan. One set outside Terraform is kept as long as this is not changed. Changing it to an empty string clears it, and so does removing a configured one.
 - `default_token_fields` (List of String) Token fields (the JWT-Custom claim set) given to new applications of the organization that do not set their own (Casdoor 4.x).
