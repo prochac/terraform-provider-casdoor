@@ -6,7 +6,7 @@ description: |-
   Compatibility
   | Provider | Casdoor server | Tested against |
   | --- | --- | --- |
-  | >= v0.2.0 | >= 3.0.0 (incl. 4.x) | 3.0.0, 3.153.0, 4.29.0 and 4.35.0 |
+  | >= v0.2.0 | >= 3.0.0 (incl. 4.x) | 3.0.0, 3.153.0, 4.29.0, 4.35.0 and 4.39.0 |
   | v0.1.0 | 3.x | 3.0.0 and 3.153.0 |
   | <= v0.0.13 | pre-3.x schema | — |
   Casdoor 3.0.0 changed several object schemas. This provider targets the 3.x
@@ -66,7 +66,7 @@ The Casdoor provider allows you to manage Casdoor resources.
 
 | Provider | Casdoor server | Tested against |
 | --- | --- | --- |
-| >= v0.2.0 | >= 3.0.0 (incl. 4.x) | 3.0.0, 3.153.0, 4.29.0 and 4.35.0 |
+| >= v0.2.0 | >= 3.0.0 (incl. 4.x) | 3.0.0, 3.153.0, 4.29.0, 4.35.0 and 4.39.0 |
 | v0.1.0 | 3.x | 3.0.0 and 3.153.0 |
 | <= v0.0.13 | pre-3.x schema | — |
 
