@@ -5,6 +5,9 @@ package provider
 import (
 	"context"
 	"fmt"
+	"regexp"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/casdoor/casdoor-go-sdk/casdoorsdk"
@@ -23,6 +26,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
+	"github.com/hashicorp/terraform-plugin-log/tflog"
 )
 
 var (
@@ -187,6 +191,16 @@ func (r *OrganizationResource) Metadata(_ context.Context, req resource.Metadata
 func (r *OrganizationResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		Description: "Manages a Casdoor organization.",
+		MarkdownDescription: "Manages a Casdoor organization.\n\n" +
+			"The resource creates the organization only, on every Casdoor version. Casdoor 4.39 and later add an " +
+			"application to a new organization, `app-<name>` with password sign-in and sign-up enabled; the " +
+			"resource deletes it right after creating the organization, and clears `default_application` if " +
+			"Casdoor set it. Declare the applications the organization needs as `casdoor_application`: Casdoor " +
+			"refuses users in an organization without one.\n\n" +
+			"Casdoor leaves that application behind when an organization is deleted outside this resource, for " +
+			"example in the console or one created by an earlier provider version. Creating an organization of " +
+			"the same name then fails until the leftover is deleted, as it would sign users up into " +
+			"the new organization.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Description: "The ID of the organization in the format 'owner/name'.",
@@ -308,10 +322,12 @@ func (r *OrganizationResource) Schema(_ context.Context, _ resource.SchemaReques
 				Default:     stringdefault.StaticString(""),
 			},
 			"default_application": schema.StringAttribute{
-				Description: "The default application name for this organization.",
+				Description: "The default application name for this organization. Left out, it keeps what the server has; set it to `\"\"` to clear it. To set it to a declared `casdoor_application`, name both through a shared local, as the application also refers to the organization.",
 				Optional:    true,
 				Computed:    true,
-				Default:     stringdefault.StaticString(""),
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.UseStateForUnknown(),
+				},
 			},
 			"user_types": schema.ListAttribute{
 				Description: "List of user types allowed in the organization.",
@@ -706,7 +722,6 @@ func organizationPlanToSDK(ctx context.Context, org *casdoorsdk.Organization, pl
 	org.PasswordExpireDays = int(plan.PasswordExpireDays.ValueInt64())
 	org.CountryCodes = countryCodes
 	org.DefaultAvatar = plan.DefaultAvatar.ValueString()
-	org.DefaultApplication = plan.DefaultApplication.ValueString()
 	org.UserTypes = userTypes
 	org.Tags = tags
 	org.Languages = languages
@@ -734,6 +749,9 @@ func organizationPlanToSDK(ctx context.Context, org *casdoorsdk.Organization, pl
 	org.BalanceCurrency = plan.BalanceCurrency.ValueString()
 	org.AccountMenu = plan.AccountMenu.ValueString()
 	org.DcrPolicy = plan.DcrPolicy.ValueString()
+	if isConfigured(plan.DefaultApplication) {
+		org.DefaultApplication = plan.DefaultApplication.ValueString()
+	}
 	if isConfigured(plan.PasswordHistoryCount) {
 		org.PasswordHistoryCount = int(plan.PasswordHistoryCount.ValueInt64())
 	}
@@ -756,6 +774,9 @@ func organizationPlanToSDK(ctx context.Context, org *casdoorsdk.Organization, pl
 // resolveUnconfiguredOrganization sets the plan's unknown optional attributes,
 // the ones left out of the configuration, to what the server has.
 func resolveUnconfiguredOrganization(ctx context.Context, plan *OrganizationResourceModel, org *casdoorsdk.Organization) diag.Diagnostics {
+	if plan.DefaultApplication.IsUnknown() {
+		plan.DefaultApplication = types.StringValue(org.DefaultApplication)
+	}
 	if plan.PasswordHistoryCount.IsUnknown() {
 		plan.PasswordHistoryCount = types.Int64Value(int64(org.PasswordHistoryCount))
 	}
@@ -795,9 +816,35 @@ func (r *OrganizationResource) Create(ctx context.Context, req resource.CreateRe
 		return
 	}
 
+	serverCreatesApplication, leftovers, err := r.inspectApplicationsBeforeCreate(plan.Name.ValueString())
+	if err != nil {
+		resp.Diagnostics.AddError(
+			"Error Listing Applications",
+			fmt.Sprintf("Could not list applications before creating organization %q: %s", plan.Name.ValueString(), err),
+		)
+		return
+	}
+	if len(leftovers) > 0 {
+		resp.Diagnostics.AddError(
+			"Leftover Casdoor Application",
+			fmt.Sprintf("Casdoor left application %s behind from an earlier organization named %q: it would sign users up "+
+				"into the new organization. Delete it in Casdoor before creating the organization.", strings.Join(leftovers, ", "), plan.Name.ValueString()),
+		)
+		return
+	}
+
 	ok, err := r.client.AddOrganization(org)
 	if sdkError(&resp.Diagnostics, ok, err, fmt.Sprintf("creating organization %q", plan.Name.ValueString())) {
 		return
+	}
+
+	// Casdoor 4.39 and later add an application to a new organization. The
+	// resource creates the organization only: applications are declared.
+	if serverCreatesApplication {
+		resp.Diagnostics.Append(r.undoServerCreatedApplications(ctx, plan.Owner.ValueString(), plan.Name.ValueString(), isConfigured(plan.DefaultApplication))...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
 	}
 
 	// Read back the organization to get server-generated values like CreatedTime.
@@ -844,6 +891,142 @@ func (r *OrganizationResource) Create(ctx context.Context, req resource.CreateRe
 
 	resp.Diagnostics.Append(recordSecrets(ctx, resp.Private, req.Config, organizationSecrets...)...)
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
+}
+
+// serverApplicationRedirectURI is the redirect URI of the application Casdoor
+// 4.39 and later create with an organization.
+const serverApplicationRedirectURI = "http://localhost:9000/callback"
+
+// failServerApplicationDeletes holds organization names for which tests make
+// deleting the application Casdoor created fail.
+var failServerApplicationDeletes sync.Map
+
+// deleteServerApplication deletes an application Casdoor created.
+func deleteServerApplication(client *casdoorsdk.Client, app *casdoorsdk.Application) error {
+	if _, fail := failServerApplicationDeletes.Load(app.Organization); fail {
+		return fmt.Errorf("injected failure")
+	}
+	ok, err := client.DeleteApplication(&casdoorsdk.Application{Owner: app.Owner, Name: app.Name, Organization: app.Organization})
+	if err == nil && !ok {
+		err = fmt.Errorf("the server deleted nothing")
+	}
+	return err
+}
+
+// isServerCreatedApplication tells whether app is the one Casdoor 4.39 and
+// later create with organization: app-<name>, or app-<name>-<6 random
+// characters> when that name is taken, in the Default category with a
+// localhost redirect URI. Applications this provider creates have neither
+// unless the configuration sets both.
+func isServerCreatedApplication(app *casdoorsdk.Application, organization string) bool {
+	name := regexp.MustCompile("^app-" + regexp.QuoteMeta(organization) + "(-[0-9a-z]{6})?$")
+	return app.Organization == organization &&
+		name.MatchString(app.Name) &&
+		app.Category == "Default" &&
+		len(app.RedirectUris) == 1 && app.RedirectUris[0] == serverApplicationRedirectURI
+}
+
+// inspectApplicationsBeforeCreate tells whether Casdoor 4.39 and later will
+// create an application when they add organization, which they do only when
+// no application names it and none is shared. It also returns the
+// applications that look like one Casdoor created with an earlier organization
+// of that name and left behind when it was deleted.
+func (r *OrganizationResource) inspectApplicationsBeforeCreate(organization string) (bool, []string, error) {
+	apps, err := r.client.GetApplications()
+	if err != nil {
+		return false, nil, err
+	}
+	creates := true
+	var leftovers []string
+	for _, app := range apps {
+		if app == nil {
+			continue
+		}
+		if app.Organization == organization || app.IsShared {
+			creates = false
+		}
+		if isServerCreatedApplication(app, organization) {
+			leftovers = append(leftovers, app.Owner+"/"+app.Name)
+		}
+	}
+
+	return creates, leftovers, nil
+}
+
+// undoServerCreatedApplications deletes the application Casdoor created along
+// with the organization, so that the resource creates the organization only,
+// as on servers before 4.39. If default_application was left out, Casdoor made
+// that application the default, so it is cleared again.
+//
+// If an application cannot be deleted, it deletes the organization again and
+// returns an error, so that Create leaves nothing Terraform does not know.
+func (r *OrganizationResource) undoServerCreatedApplications(ctx context.Context, owner, organization string, defaultConfigured bool) diag.Diagnostics {
+	var diags diag.Diagnostics
+	apps, err := r.client.GetApplications()
+	if err != nil {
+		diags.AddError(
+			"Error Listing Applications",
+			fmt.Sprintf("Could not list the applications Casdoor created with organization %q: %s", organization, err),
+		)
+		return r.rollBackOrganization(diags, owner, organization)
+	}
+
+	deleted := map[string]bool{}
+	for _, app := range apps {
+		if app == nil || !isServerCreatedApplication(app, organization) {
+			continue
+		}
+		if err := deleteServerApplication(r.client, app); err != nil {
+			diags.AddError(
+				"Error Deleting Application",
+				fmt.Sprintf("Casdoor created application %s/%s with organization %q, and deleting it failed: %s. "+
+					"Delete that application in Casdoor before applying again.", app.Owner, app.Name, organization, err),
+			)
+			continue
+		}
+		tflog.Debug(ctx, "Deleted the application Casdoor created with the organization", map[string]any{"organization": organization, "application": app.Name})
+		deleted[app.Name] = true
+	}
+	if diags.HasError() {
+		return r.rollBackOrganization(diags, owner, organization)
+	}
+	if len(deleted) == 0 || defaultConfigured {
+		return diags
+	}
+
+	org, err := r.client.GetOrganization(owner + "/" + organization)
+	if err != nil || org == nil {
+		diags.AddError("Error Reading Organization", fmt.Sprintf("Could not read organization %q to clear its default application: %v", organization, err))
+		return r.rollBackOrganization(diags, owner, organization)
+	}
+	if !deleted[org.DefaultApplication] {
+		return diags
+	}
+	org.DefaultApplication = ""
+	ok, err := r.client.UpdateOrganization(org)
+	if sdkError(&diags, ok, err, fmt.Sprintf("clearing the default application of organization %q", organization)) {
+		return r.rollBackOrganization(diags, owner, organization)
+	}
+
+	return diags
+}
+
+// rollBackOrganization deletes the organization Create made when completing it
+// failed, and adds what it did to diags.
+func (r *OrganizationResource) rollBackOrganization(diags diag.Diagnostics, owner, organization string) diag.Diagnostics {
+	ok, err := r.client.DeleteOrganization(&casdoorsdk.Organization{Owner: owner, Name: organization})
+	if err == nil && !ok {
+		err = fmt.Errorf("the server deleted nothing")
+	}
+	if err != nil {
+		diags.AddError(
+			"Error Rolling Back Organization",
+			fmt.Sprintf("Creating organization %s/%s did not complete, and deleting it again failed: %s. "+
+				"Delete it in Casdoor, or import it, before applying again.", owner, organization, err),
+		)
+	}
+
+	return diags
 }
 
 func (r *OrganizationResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {

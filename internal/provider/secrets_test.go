@@ -154,6 +154,16 @@ func (r secretResource) maskedOnly(t *testing.T, config CasdoorTestConfig) secre
 	if _, err := client.DoPost("delete-"+r.kind, nil, data, false, false); err != nil {
 		t.Fatalf("Failed to delete %s: %v", r.kind, err)
 	}
+	// Casdoor 4.39 and later add an application to the probe organization and
+	// keep it when the organization is deleted; creating the organization
+	// again would refuse while it is left.
+	if name, ok := probe["name"].(string); ok && r.kind == "organization" {
+		for _, app := range serverCreatedApplications(t, config, name) {
+			if err := deleteServerApplication(client, app); err != nil {
+				t.Fatalf("Failed to delete the application Casdoor added to the probe organization: %v", err)
+			}
+		}
+	}
 
 	r.secrets = maps.Clone(r.secrets)
 	maps.DeleteFunc(r.secrets, func(_, field string) bool { return object[field] != maskedSecret })
@@ -365,6 +375,12 @@ func TestAccUpgrade_emptySecrets(t *testing.T) {
 			}
 
 			first := resource.TestStep{ExternalProviders: published, Config: secrets("One", "")}
+			if r.kind == "organization" && serverAddsApplication(t, config) {
+				// v0.1.0 does not settle on default_application, which Casdoor
+				// 4.39 and later set on create. The current build has to, in
+				// the next step.
+				first.ExpectNonEmptyPlan = true
+			}
 			if r.required {
 				// Casdoor does not create it without a secret, but v0.1.0 writes
 				// an empty one to the state of an imported object. It can import

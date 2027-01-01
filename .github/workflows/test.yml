@@ -58,6 +58,7 @@ jobs:
           - '3.153.0'
           - '4.29.0'
           - '4.35.0'
+          - '4.39.0'
     steps:
       - uses: actions/checkout@v7.0.1
 

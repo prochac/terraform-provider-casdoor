@@ -4,6 +4,25 @@ resource "casdoor_organization" "example" {
   display_name = "My Organization"
 }
 
+# Organization with a declared default application. Casdoor refuses users in
+# an organization without an application. The shared local names it in both
+# resources, as the application also refers to the organization.
+locals {
+  app = "app-my-app-organization"
+}
+
+resource "casdoor_organization" "with_app" {
+  name                = "my-app-organization"
+  display_name        = "My App Organization"
+  default_application = local.app
+}
+
+resource "casdoor_application" "with_app" {
+  name         = local.app
+  display_name = "My App"
+  organization = casdoor_organization.with_app.name
+}
+
 # Organization with all settings (based on Casdoor UI defaults)
 resource "casdoor_organization" "full" {
   name         = "full-organization"

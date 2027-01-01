@@ -2,7 +2,7 @@
 
 ## 0.2.0
 
-Supports Casdoor 4.x. Tested with 3.0.0, 3.153.0, 4.29.0 and 4.35.0.
+Supports Casdoor 4.x. Tested with 3.0.0, 3.153.0, 4.29.0, 4.35.0 and 4.39.0.
 
 UPGRADE NOTES:
 
@@ -51,6 +51,36 @@ These things behave differently:
   types cannot be told from a plaintext password and are hashed again. Changing
   `password` to a hash on an existing user now fails at plan time.
 * Every update sends one or two more read requests to Casdoor.
+* `casdoor_organization`: against Casdoor 4.39 and later, a new organization
+  has no application unless one is declared, as on earlier Casdoor versions.
+  Casdoor refuses users in an organization without an application, so declare
+  one and have the users depend on it (for example through
+  `signup_application`). To make it the default, name both through a local:
+
+  ```terraform
+  locals {
+    app = "app-acme"
+  }
+
+  resource "casdoor_organization" "acme" {
+    name                = "acme"
+    default_application = local.app
+  }
+
+  resource "casdoor_application" "acme" {
+    name         = local.app
+    organization = casdoor_organization.acme.name
+  }
+  ```
+* `casdoor_organization`: creating an organization fails while an
+  application Casdoor created with an earlier organization of that name is
+  left, for example after deleting the organization in the console or
+  destroying one created by an earlier release. Delete the leftover
+  application first. Imported organizations and their applications are not
+  changed.
+* `casdoor_organization`: removing `default_application` from a configuration
+  no longer clears it in Casdoor; set `default_application = ""` to clear it.
+  State written by earlier releases plans without changes.
 
 BUG FIXES:
 
@@ -96,6 +126,18 @@ BUG FIXES:
 * `casdoor_ldap`: import accepts `owner/id`. A bare `id` now defaults the owner
   to the provider's `organization_name`; Casdoor 4.x looks LDAP servers up by
   owner, so importing by `id` alone failed.
+* `casdoor_organization`: `default_application` no longer plans a reset to
+  `""` when it is left out of the configuration. Casdoor 4.39 creates an
+  `app-<name>` application with every organization and sets it as the
+  default, so against 4.39 every plan showed a change. Left out, the attribute
+  now keeps what the server has.
+* `casdoor_organization`: creates the organization only, also on Casdoor
+  4.39 and later, which add an `app-<name>` application with password sign-in
+  and sign-up enabled to every new organization. The resource deletes that
+  application right after creating the organization and clears
+  `default_application` if Casdoor set it, so a declared `casdoor_application`
+  can take the name. If the application cannot be deleted, the organization is
+  deleted again and the apply fails.
 
 DEPRECATIONS:
 
