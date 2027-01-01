@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+NOTES:
+
+* Updated indirect dependencies, including `grpc` to v1.86.0 and `go-plugin`
+  to v1.8.0.
+
 ## 0.2.0
 
 Supports Casdoor 4.x. Tested with 3.0.0, 3.153.0, 4.29.0 and 4.35.0.
