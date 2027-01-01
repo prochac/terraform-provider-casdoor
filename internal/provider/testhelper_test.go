@@ -322,8 +322,15 @@ func getDemoConfig() CasdoorTestConfig {
 
 // setupTestConfig returns test configuration (for backwards compatibility).
 func setupTestConfig(t *testing.T) CasdoorTestConfig {
-	t.Parallel()
 	t.Helper()
+
+	// Tests that call the SDK before resource.Test would otherwise write to
+	// the demo server, and fail there, on a plain "go test".
+	if os.Getenv(resource.EnvTfAcc) == "" {
+		t.Skipf("Acceptance tests skipped unless env '%s' set", resource.EnvTfAcc)
+	}
+
+	t.Parallel()
 	ctx := context.Background()
 	env := setupTestEnv(ctx, t)
 	t.Cleanup(func() {
