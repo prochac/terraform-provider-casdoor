@@ -4,6 +4,7 @@ package provider
 
 import (
 	"fmt"
+	"regexp"
 	"testing"
 
 	"github.com/casdoor/casdoor-go-sdk/casdoorsdk"
@@ -196,8 +197,7 @@ resource "casdoor_organization" "test" {
 }
 
 // TestAccOrganizationResource_defaultApplication covers the three meanings of
-// the attribute: left out (the server's value, which Casdoor 4.39 and later set
-// to an app-<name> application it creates), set, and empty (cleared).
+// the attribute: left out (the server's value), set, and empty (cleared).
 func TestAccOrganizationResource_defaultApplication(t *testing.T) {
 	config := setupTestConfig(t)
 	rName := "tf-test-" + acctest.RandStringFromCharSet(8, acctest.CharSetAlphaNum)
@@ -216,22 +216,10 @@ resource "casdoor_organization" "test" {
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(config),
 		Steps: []resource.TestStep{
-			// Left out on create: whatever the server chose, with a clean plan.
+			// Left out on create: empty, also on servers that add an application.
 			{
 				Config: testAccProviderConfig(config) + testAccOrganizationResourceConfig(rName, "Test Organization"),
-				// TestCheckResourceAttrWith treats "" as not set, so read the
-				// state: servers before 4.39 leave the attribute empty.
-				Check: func(s *terraform.State) error {
-					rs, ok := s.RootModule().Resources[resourceName]
-					if !ok {
-						return fmt.Errorf("%s not found in state", resourceName)
-					}
-					value := rs.Primary.Attributes["default_application"]
-					if value != "" && value != "app-"+rName {
-						return fmt.Errorf("default_application = %q, want \"\" or %q", value, "app-"+rName)
-					}
-					return nil
-				},
+				Check:  resource.TestCheckResourceAttr(resourceName, "default_application", ""),
 			},
 			{
 				Config: withDefaultApplication(config.ApplicationName),
@@ -306,6 +294,268 @@ resource "casdoor_organization" "test" {
 					},
 				),
 			},
+		},
+	})
+}
+
+// serverCreatedApplications lists the applications Casdoor 4.39 and later
+// create with an organization. Older servers create none.
+func serverCreatedApplications(t *testing.T, config CasdoorTestConfig, organization string) []*casdoorsdk.Application {
+	t.Helper()
+
+	apps, err := testSDKClient(config).GetApplications()
+	if err != nil {
+		t.Fatalf("Failed to list applications: %v", err)
+	}
+	var created []*casdoorsdk.Application
+	for _, app := range apps {
+		if app != nil && isServerCreatedApplication(app, organization) {
+			created = append(created, app)
+		}
+	}
+
+	return created
+}
+
+// TestAccOrganizationResource_noServerCreatedApplication checks that creating
+// an organization creates nothing else: the application Casdoor 4.39 and later
+// add is deleted again, and the default application stays empty.
+func TestAccOrganizationResource_noServerCreatedApplication(t *testing.T) {
+	config := setupTestConfig(t)
+	rName := "tf-test-" + acctest.RandStringFromCharSet(8, acctest.CharSetAlphaNum)
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(config),
+		Steps: []resource.TestStep{{
+			Config: testAccProviderConfig(config) + testAccOrganizationResourceConfig(rName, "Test Organization"),
+			Check: resource.ComposeAggregateTestCheckFunc(
+				resource.TestCheckResourceAttr("casdoor_organization.test", "default_application", ""),
+				func(*terraform.State) error {
+					if left := serverCreatedApplications(t, config, rName); len(left) > 0 {
+						return fmt.Errorf("create left application %s/%s", left[0].Owner, left[0].Name)
+					}
+					return nil
+				},
+			),
+		}},
+	})
+}
+
+// testAccDeclaredDefaultApplicationConfig declares the organization's default
+// application, named as Casdoor would name its own, through a shared local so
+// that the two resources do not depend on each other both ways.
+func testAccDeclaredDefaultApplicationConfig(config CasdoorTestConfig, organization string) string {
+	return testAccProviderConfig(config) + fmt.Sprintf(`
+locals {
+  app = "app-%[1]s"
+}
+
+resource "casdoor_organization" "test" {
+  name                = %[1]q
+  display_name        = "Test Organization"
+  default_application = local.app
+}
+
+resource "casdoor_application" "test" {
+  name         = local.app
+  display_name = "Declared"
+  organization = casdoor_organization.test.name
+}
+`, organization)
+}
+
+// TestAccOrganizationResource_declaredDefaultApplication checks that an
+// application named like the one Casdoor adds can be declared, and that
+// replacing the organization keeps it: Casdoor adds none to an organization
+// that already has an application, so there is nothing to delete.
+func TestAccOrganizationResource_declaredDefaultApplication(t *testing.T) {
+	config := setupTestConfig(t)
+	rName := "tf-test-" + acctest.RandStringFromCharSet(8, acctest.CharSetAlphaNum)
+	var clientID string
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(config),
+		Steps: []resource.TestStep{
+			{
+				Config: testAccDeclaredDefaultApplicationConfig(config, rName),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("casdoor_organization.test", "default_application", "app-"+rName),
+					resource.TestCheckResourceAttr("casdoor_application.test", "display_name", "Declared"),
+					func(s *terraform.State) error {
+						clientID = s.RootModule().Resources["casdoor_application.test"].Primary.Attributes["client_id"]
+						return nil
+					},
+				),
+			},
+			{
+				Config: testAccDeclaredDefaultApplicationConfig(config, rName),
+				Taint:  []string{"casdoor_organization.test"},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("casdoor_organization.test", "default_application", "app-"+rName),
+					func(*terraform.State) error {
+						app, err := testSDKClient(config).GetApplication("app-" + rName)
+						if err != nil || app == nil {
+							return fmt.Errorf("replacing the organization deleted the declared application: %v", err)
+						}
+						if app.DisplayName != "Declared" || app.ClientId != clientID {
+							return fmt.Errorf("application changed: display name %q, client id %q, want %q", app.DisplayName, app.ClientId, clientID)
+						}
+						return nil
+					},
+				),
+			},
+		},
+	})
+}
+
+// TestAccOrganizationResource_keepsApplicationCreatedFirst checks that an
+// application created before its organization, naming it by a literal, is
+// kept even with the name Casdoor uses for its own.
+func TestAccOrganizationResource_keepsApplicationCreatedFirst(t *testing.T) {
+	config := setupTestConfig(t)
+	rName := "tf-test-" + acctest.RandStringFromCharSet(8, acctest.CharSetAlphaNum)
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(config),
+		Steps: []resource.TestStep{{
+			Config: testAccProviderConfig(config) + fmt.Sprintf(`
+resource "casdoor_application" "test" {
+  name         = "app-%[1]s"
+  display_name = "Declared"
+  organization = %[1]q
+}
+
+resource "casdoor_organization" "test" {
+  name         = %[1]q
+  display_name = "Test Organization"
+  depends_on   = [casdoor_application.test]
+}
+`, rName),
+			Check: func(*terraform.State) error {
+				app, err := testSDKClient(config).GetApplication("app-" + rName)
+				if err != nil || app == nil || app.DisplayName != "Declared" {
+					return fmt.Errorf("creating the organization deleted the application created first: %v", err)
+				}
+				return nil
+			},
+		}},
+	})
+}
+
+// TestAccOrganizationResource_undeletedServerApplication checks that when the
+// application Casdoor added cannot be deleted, create fails and deletes the
+// organization again, and that the next create refuses while the leftover
+// application exists, as it would sign users up into the new organization.
+func TestAccOrganizationResource_undeletedServerApplication(t *testing.T) {
+	config := setupTestConfig(t)
+	rName := "tf-test-" + acctest.RandStringFromCharSet(8, acctest.CharSetAlphaNum)
+	if !serverAddsApplication(t, config) {
+		t.Skip("this Casdoor does not add an application to a new organization")
+	}
+	client := testSDKClient(config)
+	orgConfig := testAccProviderConfig(config) + testAccOrganizationResourceConfig(rName, "Test Organization")
+
+	failServerApplicationDeletes.Store(rName, true)
+	t.Cleanup(func() { failServerApplicationDeletes.Delete(rName) })
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(config),
+		Steps: []resource.TestStep{
+			{
+				Config:      orgConfig,
+				ExpectError: regexp.MustCompile(`Error Deleting Application`),
+			},
+			{
+				PreConfig: func() {
+					failServerApplicationDeletes.Delete(rName)
+					if org, _ := client.GetOrganization("admin/" + rName); org != nil {
+						t.Fatalf("failed create left organization %s", rName)
+					}
+					if len(serverCreatedApplications(t, config, rName)) == 0 {
+						t.Fatal("expected the application that could not be deleted to be left")
+					}
+				},
+				Config:      orgConfig,
+				ExpectError: regexp.MustCompile(`Leftover Casdoor Application`),
+			},
+			{
+				PreConfig: func() {
+					for _, app := range serverCreatedApplications(t, config, rName) {
+						if err := deleteServerApplication(client, app); err != nil {
+							t.Fatalf("deleting leftover application: %v", err)
+						}
+					}
+				},
+				Config: orgConfig,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("casdoor_organization.test", "default_application", ""),
+					func(*terraform.State) error {
+						if left := serverCreatedApplications(t, config, rName); len(left) > 0 {
+							return fmt.Errorf("create left application %s/%s", left[0].Owner, left[0].Name)
+						}
+						return nil
+					},
+				),
+			},
+		},
+	})
+}
+
+// serverAddsApplication tells whether the test server is Casdoor 4.39 or later,
+// which adds an application to a new organization.
+func serverAddsApplication(t *testing.T, config CasdoorTestConfig) bool {
+	t.Helper()
+
+	client := testSDKClient(config)
+	name := "tf-probe-" + acctest.RandStringFromCharSet(8, acctest.CharSetAlphaNum)
+	ok, err := client.AddOrganization(&casdoorsdk.Organization{Owner: "admin", Name: name, DisplayName: "Probe", PasswordType: "bcrypt"})
+	if err != nil || !ok {
+		t.Fatalf("AddOrganization failed: ok=%v err=%v", ok, err)
+	}
+	apps := serverCreatedApplications(t, config, name)
+	for _, app := range apps {
+		_, _ = client.DeleteApplication(&casdoorsdk.Application{Owner: app.Owner, Name: app.Name, Organization: app.Organization})
+	}
+	_, _ = client.DeleteOrganization(&casdoorsdk.Organization{Owner: "admin", Name: name})
+
+	return len(apps) > 0
+}
+
+// TestAccOrganizationResource_importKeepsServerCreatedApplications checks that
+// destroying an imported organization leaves its applications alone: the
+// provider did not create them.
+func TestAccOrganizationResource_importKeepsServerCreatedApplications(t *testing.T) {
+	config := setupTestConfig(t)
+	rName := "tf-test-" + acctest.RandStringFromCharSet(8, acctest.CharSetAlphaNum)
+	client := testSDKClient(config)
+
+	ok, err := client.AddOrganization(&casdoorsdk.Organization{Owner: "admin", Name: rName, DisplayName: "Test Organization", PasswordType: "bcrypt"})
+	if err != nil || !ok {
+		t.Fatalf("AddOrganization failed: ok=%v err=%v", ok, err)
+	}
+	before := serverCreatedApplications(t, config, rName)
+	t.Cleanup(func() {
+		for _, app := range before {
+			_, _ = client.DeleteApplication(&casdoorsdk.Application{Owner: app.Owner, Name: app.Name, Organization: app.Organization})
+		}
+		_, _ = client.DeleteOrganization(&casdoorsdk.Organization{Owner: "admin", Name: rName})
+	})
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(config),
+		Steps: []resource.TestStep{{
+			Config: testAccProviderConfig(config) + fmt.Sprintf(`
+import {
+  to = casdoor_organization.test
+  id = "admin/%s"
+}
+`, rName) + testAccOrganizationResourceConfig(rName, "Test Organization"),
+		}},
+		CheckDestroy: func(*terraform.State) error {
+			if left := serverCreatedApplications(t, config, rName); len(left) != len(before) {
+				return fmt.Errorf("destroy deleted applications of an imported organization: %d before, %d after", len(before), len(left))
+			}
+			return nil
 		},
 	})
 }

@@ -4,11 +4,17 @@ page_title: "casdoor_organization Resource - casdoor"
 subcategory: ""
 description: |-
   Manages a Casdoor organization.
+  The resource creates the organization only, on every Casdoor version. Casdoor 4.39 and later add an application to a new organization, app-<name> with password sign-in and sign-up enabled; the resource deletes it right after creating the organization, and clears default_application if Casdoor set it. Declare the applications the organization needs as casdoor_application: Casdoor refuses users in an organization without one.
+  Casdoor leaves that application behind when an organization is deleted outside this resource, for example in the console or one created by an earlier provider version. Creating an organization of the same name then fails until the leftover is deleted, as it would sign users up into the new organization.
 ---
 
 # casdoor_organization (Resource)
 
 Manages a Casdoor organization.
+
+The resource creates the organization only, on every Casdoor version. Casdoor 4.39 and later add an application to a new organization, `app-<name>` with password sign-in and sign-up enabled; the resource deletes it right after creating the organization, and clears `default_application` if Casdoor set it. Declare the applications the organization needs as `casdoor_application`: Casdoor refuses users in an organization without one.
+
+Casdoor leaves that application behind when an organization is deleted outside this resource, for example in the console or one created by an earlier provider version. Creating an organization of the same name then fails until the leftover is deleted, as it would sign users up into the new organization.
 
 ## Example Usage
 
@@ -17,6 +23,25 @@ Manages a Casdoor organization.
 resource "casdoor_organization" "example" {
   name         = "my-organization"
   display_name = "My Organization"
+}
+
+# Organization with a declared default application. Casdoor refuses users in
+# an organization without an application. The shared local names it in both
+# resources, as the application also refers to the organization.
+locals {
+  app = "app-my-app-organization"
+}
+
+resource "casdoor_organization" "with_app" {
+  name                = "my-app-organization"
+  display_name        = "My App Organization"
+  default_application = local.app
+}
+
+resource "casdoor_application" "with_app" {
+  name         = local.app
+  display_name = "My App"
+  organization = casdoor_organization.with_app.name
 }
 
 # Organization with all settings (based on Casdoor UI defaults)
@@ -407,7 +432,7 @@ resource "casdoor_organization" "secure" {
 - `balance_currency` (String) The balance currency.
 - `country_codes` (List of String) List of allowed country codes.
 - `dcr_policy` (String) The dynamic client registration policy.
-- `default_application` (String) The default application name for this organization. Left out, it keeps what the server has: Casdoor 4.39 and later create an `app-<name>` application with the organization and set it here. Set it to `""` to clear it.
+- `default_application` (String) The default application name for this organization. Left out, it keeps what the server has; set it to `""` to clear it. To set it to a declared `casdoor_application`, name both through a shared local, as the application also refers to the organization.
 - `default_avatar` (String) The default avatar URL for users.
 - `default_password` (String, Sensitive) The default password for new users. Casdoor does not return it, so a change made outside Terraform does not show in the plan. One set outside Terraform is kept as long as this is not changed. Changing it to an empty string clears it, and so does removing a configured one.
 - `default_token_fields` (List of String) Token fields (the JWT-Custom claim set) given to new applications of the organization that do not set their own (Casdoor 4.x).
